@@ -19,12 +19,7 @@ data class Viaje(
     val numeroVuelo: String? = null,
     val estado: EstadoViaje = EstadoViaje.PENDIENTE,
     val conductor: String? = null,
-<<<<<<< HEAD
     val cantidadPasajeros: Int = 1,
-    val vehiculoId: Long? = null
-
-=======
     val conductorId: Long? = null,
     val vehiculoId: Long? = null
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 )

@@ -1,14 +1,29 @@
 package com.example.proyectobelmonte1.viewmodel
 
-<<<<<<< HEAD
+import android.app.Application
 import android.content.Context
-import androidx.lifecycle.ViewModel
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.local.AppDatabase
+import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.model.Viaje
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 data class ConductorUiState(
@@ -35,13 +50,6 @@ object ConductorRepository {
             patente = "ABCD-12",
             vehiculo = "Toyota Corolla",
             telefono = "+56 9 1234 5678"
-        ),
-        "carlos.torres" to ConductorUiState(
-            nombre = "Carlos Torres",
-            rut = "14.321.654-K",
-            patente = "IJKL-56",
-            vehiculo = "Mercedes-Benz Sprinter",
-            telefono = "+56 9 9876 5432"
         )
     )
 
@@ -49,40 +57,12 @@ object ConductorRepository {
         val key = identificador.lowercase()
         return when {
             key.contains("ana") -> perfiles["ana"]!!
-            key.contains("soto") -> perfiles["carlos.soto"]!!
-            key.contains("torres") -> perfiles["carlos.torres"]!!
-            key.contains("conductor") -> perfiles["carlos.soto"]!!
-            else -> {
-                val nombreLimpio = if (identificador.contains("@")) {
-                    identificador.substringBefore("@").replace(".", " ").uppercase()
-                } else {
-                    identificador.ifBlank { "Conductor Belmonte" }
-                }
-                ConductorUiState(
-                    nombre = nombreLimpio,
-                    rut = "12.345.678-K",
-                    patente = "BM-2026",
-                    vehiculo = "Vehículo Corporativo",
-                    telefono = "+56 9 5555 4444"
-                )
-=======
-import android.app.Application
-import android.graphics.Bitmap
-import android.graphics.Color
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
-import androidx.lifecycle.viewModelScope
-import com.example.proyectobelmonte1.data.ViajeRepository
-import com.example.proyectobelmonte1.data.local.AppDatabase
-import com.example.proyectobelmonte1.data.remote.RetrofitClient
-import com.example.proyectobelmonte1.model.Viaje
-import com.google.zxing.BarcodeFormat
-import com.google.zxing.qrcode.QRCodeWriter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+            else -> perfiles["carlos.soto"]!!
+        }
+    }
+}
+
+typealias QrViewModel = QRViewModel
 
 class QRViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -102,6 +82,12 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
 
     var seccionEvaluaciones by mutableStateOf("")
         private set
+
+    private val _scannedConductor = MutableStateFlow<ConductorUiState?>(null)
+    val scannedConductor: StateFlow<ConductorUiState?> = _scannedConductor.asStateFlow()
+
+    private val _errorMessage = MutableStateFlow<String?>(null)
+    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     init {
         val viajeDao = AppDatabase.getDatabase(application).viajeDao()
@@ -150,20 +136,9 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.Main) {
                     qrBitmap = null
                 }
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
             }
         }
     }
-}
-<<<<<<< HEAD
-
-class QrViewModel : ViewModel() {
-
-    private val _scannedConductor = MutableStateFlow<ConductorUiState?>(null)
-    val scannedConductor: StateFlow<ConductorUiState?> = _scannedConductor.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     fun iniciarEscaneo(context: Context) {
         _errorMessage.value = null
@@ -203,22 +178,10 @@ class QrViewModel : ViewModel() {
                     telefono = json.optString("telefono", "+56 9 1234 5678")
                 )
             } else {
-                val partes = data.split(",")
-                if (partes.size >= 4) {
-                    _scannedConductor.value = ConductorUiState(
-                        nombre = partes[0].trim(),
-                        rut = partes.getOrElse(1) { "12.345.678-K" }.trim(),
-                        vehiculo = partes.getOrElse(2) { "Hyundai Staria" }.trim(),
-                        patente = partes.getOrElse(3) { "EFGH-34" }.trim(),
-                        telefono = partes.getOrElse(4) { "+56 9 8765 4321" }.trim()
-                    )
-                } else {
-                    // Mapeo dinámico según el contenido escaneado en el emulador
-                    _scannedConductor.value = ConductorRepository.obtenerPerfil(data.trim())
-                }
+                _scannedConductor.value = ConductorRepository.obtenerPerfil(data.trim())
             }
         } catch (e: Exception) {
-            _errorMessage.value = "El código QR escaneado no tiene un formato válido de conductor."
+            _errorMessage.value = "El código QR escaneado no tiene un formato válido."
         }
     }
 
@@ -227,5 +190,3 @@ class QrViewModel : ViewModel() {
         _errorMessage.value = null
     }
 }
-=======
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)

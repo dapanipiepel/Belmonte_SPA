@@ -1,7 +1,7 @@
 package com.example.proyectobelmonte1.view
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,22 +14,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-<<<<<<< HEAD
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-=======
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -40,20 +26,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-<<<<<<< HEAD
-import com.example.proyectobelmonte1.model.EstadoViaje
-import com.example.proyectobelmonte1.model.Vehiculo
-import com.example.proyectobelmonte1.model.Viaje
-=======
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionDto
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.LoginViewModel
@@ -61,62 +40,11 @@ import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 @Composable
 fun AdministradorScreen(
-    viajeViewModel: ViajeViewModel = viewModel(),
     navController: NavController,
-    loginViewModel: LoginViewModel = viewModel(),
-    authViewModel: AuthViewModel = viewModel()
+    viajeViewModel: ViajeViewModel = viewModel(),
+    authViewModel: AuthViewModel = viewModel(),
+    loginViewModel: LoginViewModel = viewModel()
 ) {
-    val snackbarHostState = remember { SnackbarHostState() }
-    val viajesOrdenados = viajeViewModel.ordenarCronologicamente(viajeViewModel.viajes)
-    val solicitudesPendientes = viajesOrdenados.filter { it.estado == EstadoViaje.PENDIENTE }
-    val viajesAsignados = viajesOrdenados.filter { it.estado == EstadoViaje.ASIGNADO }
-    val viajesEnCurso = viajesOrdenados.filter { it.estado == EstadoViaje.EN_CURSO }
-    val viajesFinalizados = viajesOrdenados.filter { it.estado == EstadoViaje.FINALIZADO }
-
-    ObservarNotificaciones(viajeViewModel, snackbarHostState)
-
-<<<<<<< HEAD
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = "BELMONTE",
-                color = MaterialTheme.colorScheme.primary,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = "Panel del administrador",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = "Gestiona las solicitudes y asigna conductores y vehículos.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            Button(
-                onClick = {
-                    loginViewModel.cerrarSesion {
-                        navController.navigate(Routes.LOGIN) {
-                            popUpTo(Routes.ADMINISTRADOR) {
-                                inclusive = true
-                            }
-                            launchSingleTop = true
-                        }
-=======
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()
     }
@@ -243,107 +171,11 @@ fun AdministradorScreen(
                     },
                     onVerDetalle = {
                         navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("Cerrar sesión")
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Solicitudes pendientes (${solicitudesPendientes.size})",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            if (solicitudesPendientes.isEmpty()) {
-                Text(
-                    text = "No hay solicitudes pendientes por asignar.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                solicitudesPendientes.forEach { viaje ->
-                    TarjetaSolicitud(
-                        viaje = viaje,
-                        conductores = viajeViewModel.conductoresDisponibles,
-                        vehiculos = viajeViewModel.vehiculosDisponibles.filter { it.activo },
-                        onAsignar = { conductor, vehiculo ->
-                            viajeViewModel.asignarConductor(viaje, conductor, vehiculo)
-                        }
-                    )
-                }
-            }
-
-            if (viajeViewModel.mensaje.isNotBlank()) {
-                Text(
-                    text = viajeViewModel.mensaje,
-                    color = MaterialTheme.colorScheme.primary
                 )
             }
+        }
 
-<<<<<<< HEAD
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Viajes asignados (${viajesAsignados.size})",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            if (viajesAsignados.isEmpty()) {
-                Text(
-                    text = "Todavía no se han asignado viajes.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                viajesAsignados.forEach { viaje ->
-                    TarjetaViajeAdmin(viaje = viaje, viajeViewModel = viajeViewModel)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Viajes en curso (${viajesEnCurso.size})",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            if (viajesEnCurso.isEmpty()) {
-                Text(
-                    text = "No hay viajes en curso actualmente.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                viajesEnCurso.forEach { viaje ->
-                    TarjetaViajeAdmin(viaje = viaje, viajeViewModel = viajeViewModel)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Historial y viajes finalizados (${viajesFinalizados.size})",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            if (viajesFinalizados.isEmpty()) {
-                Text(
-                    text = "No hay registros de viajes finalizados.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                viajesFinalizados.forEach { viaje ->
-                    TarjetaViajeAdmin(viaje = viaje, viajeViewModel = viajeViewModel)
-=======
         Spacer(modifier = Modifier.height(8.dp))
 
         // --- TRASLADOS EN GESTIÓN / ASIGNADOS ---
@@ -378,7 +210,6 @@ fun AdministradorScreen(
                             Text("Ver Timeline e Historial")
                         }
                     }
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
                 }
             }
         }
@@ -386,60 +217,6 @@ fun AdministradorScreen(
 }
 
 @Composable
-<<<<<<< HEAD
-private fun TarjetaViajeAdmin(
-    viaje: Viaje,
-    viajeViewModel: ViajeViewModel
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = "${viaje.origen} → ${viaje.destino}",
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(text = "Pasajero: ${viaje.pasajero}")
-            Text(text = "Fecha: ${viaje.fecha} · Hora: ${viaje.hora}")
-            Text(text = "Conductor: ${viaje.conductor ?: "Sin asignar"}")
-            Text(
-                text = "Vehículo: ${
-                    viajeViewModel.obtenerVehiculo(viaje.vehiculoId)?.descripcion
-                        ?: "Sin asignar"
-                }"
-            )
-            Text(
-                text = "Estado: ${viaje.estado}",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-@Composable
-private fun TarjetaSolicitud(
-    viaje: Viaje,
-    conductores: List<String>,
-    vehiculos: List<Vehiculo>,
-    onAsignar: (String, Vehiculo) -> Unit
-) {
-    var conductorSeleccionado by rememberSaveable(viaje.id) { mutableStateOf("") }
-    var vehiculoSeleccionadoId by rememberSaveable(viaje.id) { mutableStateOf<Long?>(null) }
-    var menuConductoresAbierto by remember { mutableStateOf(false) }
-    var menuVehiculosAbierto by remember { mutableStateOf(false) }
-    val vehiculoSeleccionado = vehiculos.find { it.id == vehiculoSeleccionadoId }
-    val capacidadInsuficiente =
-        vehiculoSeleccionado != null &&
-                vehiculoSeleccionado.capacidadPasajeros < viaje.cantidadPasajeros
-=======
 private fun TarjetaAsignacionAdmin(
     trasladoId: Long,
     pasajero: String,
@@ -459,7 +236,6 @@ private fun TarjetaAsignacionAdmin(
     var nuevoDestino by rememberSaveable { mutableStateOf(destino) }
     var nuevaFecha by rememberSaveable { mutableStateOf(fechaHora) }
     var motivoEdicion by rememberSaveable { mutableStateOf("") }
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -473,12 +249,6 @@ private fun TarjetaAsignacionAdmin(
             Text(text = "Pasajero: $pasajero")
             Text(text = "Fecha/Hora: $fechaHora")
 
-<<<<<<< HEAD
-            Text(text = "Pasajero: ${viaje.pasajero}")
-            Text(text = "Cantidad de pasajeros: ${viaje.cantidadPasajeros}")
-            Text(text = "Fecha: ${viaje.fecha}")
-            Text(text = "Hora: ${viaje.hora}")
-=======
             if (!mostrandoEdicion) {
                 OutlinedTextField(
                     value = conductorIdInput,
@@ -487,7 +257,6 @@ private fun TarjetaAsignacionAdmin(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 
                 OutlinedTextField(
                     value = vehiculoIdInput,
@@ -581,108 +350,11 @@ private fun TarjetaAsignacionAdmin(
                 }
             }
 
-<<<<<<< HEAD
-            Text(
-                text = "Estado: ${viaje.estado}",
-                color = MaterialTheme.colorScheme.primary
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "Asignar conductor y vehículo",
-                fontWeight = FontWeight.SemiBold
-            )
-
-            Box {
-                OutlinedButton(
-                    onClick = { menuConductoresAbierto = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = conductorSeleccionado.ifBlank { "Seleccionar conductor" },
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = menuConductoresAbierto,
-                    onDismissRequest = { menuConductoresAbierto = false }
-                ) {
-                    conductores.forEach { conductor ->
-                        DropdownMenuItem(
-                            text = { Text(conductor) },
-                            onClick = {
-                                conductorSeleccionado = conductor
-                                menuConductoresAbierto = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            Box {
-                OutlinedButton(
-                    onClick = { menuVehiculosAbierto = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = vehiculoSeleccionado?.let {
-                            "${it.descripcion} · ${it.capacidadPasajeros} pasajeros"
-                        } ?: "Seleccionar vehículo",
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = menuVehiculosAbierto,
-                    onDismissRequest = { menuVehiculosAbierto = false }
-                ) {
-                    vehiculos.forEach { vehiculo ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "${vehiculo.descripcion} · " +
-                                            "${vehiculo.capacidadPasajeros} pasajeros"
-                                )
-                            },
-                            onClick = {
-                                vehiculoSeleccionadoId = vehiculo.id
-                                menuVehiculosAbierto = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (capacidadInsuficiente) {
-                Text(
-                    text = "El vehículo no tiene capacidad suficiente para este grupo.",
-                    color = MaterialTheme.colorScheme.error
-                )
-            }
-
-            Button(
-                onClick = {
-                    val conductor = conductorSeleccionado
-                    val vehiculo = vehiculoSeleccionado
-                    if (conductor.isNotBlank() && vehiculo != null) {
-                        onAsignar(conductor, vehiculo)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = conductorSeleccionado.isNotBlank() &&
-                        vehiculoSeleccionado != null &&
-                        !capacidadInsuficiente
-            ) {
-                Text("Confirmar asignación")
-=======
             OutlinedButton(
                 onClick = onVerDetalle,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Ver Historial Completo")
->>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
             }
         }
     }
