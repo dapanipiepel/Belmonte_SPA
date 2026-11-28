@@ -1,9 +1,12 @@
 package com.example.proyectobelmonte1.navigation
 
 import androidx.compose.runtime.Composable
+<<<<<<< HEAD
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
+=======
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -13,7 +16,10 @@ import com.example.proyectobelmonte1.view.AdministradorScreen
 import com.example.proyectobelmonte1.view.ConductorQRScreen
 import com.example.proyectobelmonte1.view.ConductorScreen
 import com.example.proyectobelmonte1.view.DetalleViajeScreen
+<<<<<<< HEAD
 import com.example.proyectobelmonte1.view.HomeScreen
+=======
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import com.example.proyectobelmonte1.view.LoginScreen
 import com.example.proyectobelmonte1.view.QRScreen
 import com.example.proyectobelmonte1.view.SolicitanteScreen
@@ -108,6 +114,22 @@ fun AppNavigation(
                 onVolver = { navController.popBackStack() },
                 authViewModel = authViewModel
             )
+        }
+
+        composable(
+            route = "${Routes.DETALLE_VIAJE}/{viajeId}",
+            arguments = listOf(navArgument("viajeId") { type = NavType.LongType })
+        ) { backStackEntry ->
+            val viajeId = backStackEntry.arguments?.getLong("viajeId") ?: 0L
+            DetalleViajeScreen(navController = navController, viajeId = viajeId)
+        }
+
+        composable(
+            route = "${Routes.CONDUCTOR_QR}/{viajeId}",
+            arguments = listOf(navArgument("viajeId") { type = NavType.LongType })
+        ) { backStackEntry ->
+            val viajeId = backStackEntry.arguments?.getLong("viajeId") ?: 0L
+            ConductorQRScreen(navController = navController, viajeId = viajeId)
         }
     }
 }

@@ -1,10 +1,18 @@
 package com.example.proyectobelmonte1.view
 
+<<<<<<< HEAD
 import android.content.Intent
 import android.net.Uri
+=======
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.background
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,12 +29,23 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+<<<<<<< HEAD
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+=======
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -35,13 +54,17 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.model.EstadoViaje
+<<<<<<< HEAD
 import com.example.proyectobelmonte1.model.Viaje
+=======
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.LoginViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 @Composable
+<<<<<<< HEAD
 fun ConductorScreen(
     viajeViewModel: ViajeViewModel = viewModel(),
     navController: NavController,
@@ -54,9 +77,13 @@ fun ConductorScreen(
     val viajesAsignados = viajesOrdenados.filter { it.estado == EstadoViaje.ASIGNADO }
     val viajesEnCurso = viajesOrdenados.filter { it.estado == EstadoViaje.EN_CURSO }
     val viajesFinalizados = viajesOrdenados.filter { it.estado == EstadoViaje.FINALIZADO }
+=======
+fun ConductorScreen(navController: NavController) {
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 
     ObservarNotificaciones(viajeViewModel, snackbarHostState)
 
+<<<<<<< HEAD
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         containerColor = MaterialTheme.colorScheme.background
@@ -116,6 +143,102 @@ fun ConductorScreen(
                             }
                             launchSingleTop = true
                         }
+=======
+    LaunchedEffect(Unit) {
+        viajeViewModel.cargarDatos()
+    }
+
+    // Filtrar viajes asignados al conductor (remotos o desde Room offline)
+    val remotosAsignados = viajeViewModel.traslados.filter {
+        it.estado == "ASIGNADO" || it.estado == "EN_CURSO" || it.estado == "FINALIZADO"
+    }
+
+    val localesAsignados = viajeViewModel.viajesLocales.filter {
+        it.estado == EstadoViaje.ASIGNADO || it.estado == EstadoViaje.EN_CURSO || it.estado == EstadoViaje.FINALIZADO
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+
+        Text(
+            text = "BELMONTE",
+            color = MaterialTheme.colorScheme.primary,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Text(
+            text = "Panel del Conductor",
+            color = MaterialTheme.colorScheme.onBackground,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold
+        )
+
+        Button(
+            onClick = {
+                loginViewModel.cerrarSesion {
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(Routes.CONDUCTOR) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Cerrar sesión")
+        }
+
+        if (viajeViewModel.mensaje.isNotBlank()) {
+            Text(
+                text = viajeViewModel.mensaje,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+
+        Text(
+            text = "Tus viajes asignados",
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        if (remotosAsignados.isEmpty() && localesAsignados.isEmpty()) {
+            Text(
+                text = "No tienes viajes asignados de momento.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else if (remotosAsignados.isNotEmpty()) {
+            remotosAsignados.forEach { t ->
+                TarjetaViajeConductor(
+                    id = t.id,
+                    pasajero = t.pasajero,
+                    origen = t.origen.direccion,
+                    latOrigen = t.origen.latitud,
+                    lngOrigen = t.origen.longitud,
+                    destino = t.destino.direccion,
+                    latDestino = t.destino.latitud,
+                    lngDestino = t.destino.longitud,
+                    estado = t.estado,
+                    numeroVuelo = t.numeroVuelo,
+                    onCambiarEstado = { nuevoEstado, motivo ->
+                        viajeViewModel.cambiarEstado(t.id, nuevoEstado, motivo)
+                    },
+                    onCancelar = { motivo ->
+                        viajeViewModel.cancelarTraslado(t.id, motivo)
+                    },
+                    onVerDetalle = {
+                        navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
+                    },
+                    onVerQR = {
+                        navController.navigate("${Routes.CONDUCTOR_QR}/${t.id}")
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
                     }
                 },
                 modifier = Modifier.fillMaxWidth(),
@@ -123,6 +246,7 @@ fun ConductorScreen(
             ) {
                 Text("Cerrar sesión")
             }
+<<<<<<< HEAD
 
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -180,6 +304,34 @@ private fun SeccionViajes(
                     viaje = viaje,
                     vehiculo = viajeViewModel.obtenerVehiculo(viaje.vehiculoId)?.descripcion,
                     onClick = { onAbrirDetalle(viaje.id) }
+=======
+        } else {
+            // Modo Offline: usando Room local
+            localesAsignados.forEach { v ->
+                TarjetaViajeConductor(
+                    id = v.id,
+                    pasajero = v.pasajero,
+                    origen = v.origen,
+                    latOrigen = v.latitudOrigen,
+                    lngOrigen = v.longitudOrigen,
+                    destino = v.destino,
+                    latDestino = v.latitudDestino,
+                    lngDestino = v.longitudDestino,
+                    estado = v.estado.name,
+                    numeroVuelo = v.numeroVuelo,
+                    onCambiarEstado = { nuevoEstado, motivo ->
+                        viajeViewModel.cambiarEstado(v.id, nuevoEstado, motivo)
+                    },
+                    onCancelar = { motivo ->
+                        viajeViewModel.cancelarTraslado(v.id, motivo)
+                    },
+                    onVerDetalle = {
+                        navController.navigate("${Routes.DETALLE_VIAJE}/${v.id}")
+                    },
+                    onVerQR = {
+                        navController.navigate("${Routes.CONDUCTOR_QR}/${v.id}")
+                    }
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
                 )
             }
         }
@@ -188,28 +340,48 @@ private fun SeccionViajes(
 
 @Composable
 private fun TarjetaViajeConductor(
+<<<<<<< HEAD
     viaje: Viaje,
     vehiculo: String?,
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
+=======
+    id: Long,
+    pasajero: String,
+    origen: String,
+    latOrigen: Double?,
+    lngOrigen: Double?,
+    destino: String,
+    latDestino: Double?,
+    lngDestino: Double?,
+    estado: String,
+    numeroVuelo: String?,
+    onCambiarEstado: (EstadoViaje, String?) -> Unit,
+    onCancelar: (String) -> Unit,
+    onVerDetalle: () -> Unit,
+    onVerQR: () -> Unit
+) {
+    val context = LocalContext.current
+    var motivoCancelacion by rememberSaveable { mutableStateOf("") }
+    var mostrandoCancelacion by rememberSaveable { mutableStateOf(false) }
+    var avisoPrecision by rememberSaveable { mutableStateOf("") }
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "${viaje.origen} → ${viaje.destino}",
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Text(text = "$origen → $destino", fontWeight = FontWeight.Bold)
+            Text(text = "Pasajero: $pasajero")
+            if (!numeroVuelo.isNullOrBlank()) Text(text = "Vuelo: $numeroVuelo")
+            Text(text = "Estado: $estado", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
 
+<<<<<<< HEAD
             Text(text = "Pasajero: ${viaje.pasajero}")
             Text(text = "Cantidad de pasajeros: ${viaje.cantidadPasajeros}")
             Text(text = "Fecha: ${viaje.fecha}")
@@ -284,3 +456,136 @@ private fun TarjetaViajeConductor(
         }
     }
 }
+=======
+            if (avisoPrecision.isNotBlank()) {
+                Text(text = avisoPrecision, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+            }
+
+            // --- NAVEGACIÓN MAPS / WAZE ---
+            val lat = if (estado == "ASIGNADO") latOrigen else latDestino
+            val lng = if (estado == "ASIGNADO") lngOrigen else lngDestino
+            val dir = if (estado == "ASIGNADO") origen else destino
+            val labelNav = if (estado == "ASIGNADO") "Navegar al Recojo" else "Navegar al Destino"
+
+            if (estado != "FINALIZADO" && estado != "CANCELADO") {
+                Button(
+                    onClick = {
+                        abrirRutaNavegacion(context, dir, lat, lng) { aviso ->
+                            avisoPrecision = aviso
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(labelNav)
+                }
+            }
+
+            // --- ACCIONES DE ESTADO (Requieren conexión) ---
+            if (estado == "ASIGNADO") {
+                Button(
+                    onClick = { onCambiarEstado(EstadoViaje.EN_CURSO, null) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Iniciar Viaje (EN_CURSO)")
+                }
+            } else if (estado == "EN_CURSO") {
+                Button(
+                    onClick = { onCambiarEstado(EstadoViaje.FINALIZADO, null) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Finalizar Viaje (FINALIZADO)")
+                }
+            }
+
+            if (estado != "FINALIZADO" && estado != "CANCELADO") {
+                if (!mostrandoCancelacion) {
+                    OutlinedButton(
+                        onClick = { mostrandoCancelacion = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cancelar Viaje (Motivo Obligatorio)")
+                    }
+                } else {
+                    OutlinedTextField(
+                        value = motivoCancelacion,
+                        onValueChange = { motivoCancelacion = it },
+                        label = { Text("Motivo obligatorio de cancelación") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                if (motivoCancelacion.isNotBlank()) {
+                                    onCancelar(motivoCancelacion.trim())
+                                    mostrandoCancelacion = false
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = motivoCancelacion.isNotBlank()
+                        ) {
+                            Text("Confirmar Cancelación")
+                        }
+
+                        OutlinedButton(
+                            onClick = { mostrandoCancelacion = false },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Volver")
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onVerDetalle,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Timeline")
+                }
+
+                OutlinedButton(
+                    onClick = onVerQR,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Código QR")
+                }
+            }
+        }
+    }
+}
+
+private fun abrirRutaNavegacion(
+    context: Context,
+    direccion: String,
+    latitud: Double?,
+    longitud: Double?,
+    onAviso: (String) -> Unit
+) {
+    val tieneCoords = latitud != null && longitud != null
+    if (!tieneCoords) {
+        onAviso("Navegando por dirección, la ubicación exacta puede variar.")
+    } else {
+        onAviso("")
+    }
+
+    val query = if (tieneCoords) "$latitud,$longitud" else Uri.encode(direccion)
+
+    val uriWaze = Uri.parse("https://waze.com/ul?q=$query&navigate=yes")
+    val intentWaze = Intent(Intent.ACTION_VIEW, uriWaze).apply { setPackage("com.waze") }
+
+    try {
+        context.startActivity(intentWaze)
+    } catch (e: ActivityNotFoundException) {
+        val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving")
+        context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
+    }
+}
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)

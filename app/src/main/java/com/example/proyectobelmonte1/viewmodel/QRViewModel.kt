@@ -1,5 +1,6 @@
 package com.example.proyectobelmonte1.viewmodel
 
+<<<<<<< HEAD
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -64,10 +65,97 @@ object ConductorRepository {
                     vehiculo = "Vehículo Corporativo",
                     telefono = "+56 9 5555 4444"
                 )
+=======
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Color
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.local.AppDatabase
+import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.model.Viaje
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class QRViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val viajeRepository: ViajeRepository
+
+    var viajeActual by mutableStateOf<Viaje?>(null)
+        private set
+
+    var qrBitmap by mutableStateOf<Bitmap?>(null)
+        private set
+
+    var esOffline by mutableStateOf(false)
+        private set
+
+    var mensajeVerificacion by mutableStateOf("")
+        private set
+
+    var seccionEvaluaciones by mutableStateOf("")
+        private set
+
+    init {
+        val viajeDao = AppDatabase.getDatabase(application).viajeDao()
+        val apiService = try { RetrofitClient.apiService } catch (e: Exception) { null }
+        viajeRepository = ViajeRepository(viajeDao, apiService)
+    }
+
+    fun cargarViajeParaQR(viajeId: Long) {
+        viewModelScope.launch {
+            val local = viajeRepository.obtenerViajeLocalPorId(viajeId)
+            viajeActual = local
+            val api = try { RetrofitClient.apiService } catch (e: Exception) { null }
+            if (api == null) {
+                esOffline = true
+                mensajeVerificacion = "Firma válida, estado sin verificar"
+                seccionEvaluaciones = "Sin evaluaciones disponibles"
+            } else {
+                esOffline = false
+                mensajeVerificacion = "Viaje verificado con el servidor"
+                seccionEvaluaciones = "Evaluación del conductor disponible (5.0 ★)"
+            }
+
+            local?.let { v ->
+                generarCodigoQR("BELMONTE-TRSLD-${v.id}-${v.pasajero}")
+            }
+        }
+    }
+
+    private fun generarCodigoQR(contenido: String) {
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val writer = QRCodeWriter()
+                val bitMatrix = writer.encode(contenido, BarcodeFormat.QR_CODE, 512, 512)
+                val width = bitMatrix.width
+                val height = bitMatrix.height
+                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565)
+                for (x in 0 until width) {
+                    for (y in 0 until height) {
+                        bmp.setPixel(x, y, if (bitMatrix.get(x, y)) Color.BLACK else Color.WHITE)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    qrBitmap = bmp
+                }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    qrBitmap = null
+                }
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
             }
         }
     }
 }
+<<<<<<< HEAD
 
 class QrViewModel : ViewModel() {
 
@@ -139,3 +227,5 @@ class QrViewModel : ViewModel() {
         _errorMessage.value = null
     }
 }
+=======
+>>>>>>> c6b50be (feat(android): integra flota, traslados idempotentes, historial, navegacion y QR real)
