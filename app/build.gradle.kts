@@ -6,9 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.proyectobelmonte1"
-    compileSdk {
-        version = release(37)
-    }
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.example.proyectobelmonte1"
@@ -70,4 +68,9 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.androidx.datastore.preferences)
+    implementation(libs.google.code.scanner)
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.navigation:navigation-compose:2.9.5")
+    implementation("com.google.zxing:core:3.5.3")
+
 }

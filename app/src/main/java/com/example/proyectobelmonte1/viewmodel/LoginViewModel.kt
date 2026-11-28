@@ -1,4 +1,3 @@
-
 package com.example.proyectobelmonte1.viewmodel
 
 import android.app.Application
@@ -59,8 +58,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         )
 
         val usuarioEncontrado = usuariosPrueba.find { usuario ->
-            usuario.correo == correo.trim() &&
-                    usuario.contrasena == contrasena
+            usuario.correo == correo.trim() && usuario.contrasena == contrasena
         }
 
         usuarioAutenticado = usuarioEncontrado
@@ -88,7 +86,11 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
     fun recuperarSesion(onRecuperada: (Usuario?) -> Unit) {
         viewModelScope.launch {
-            val sesionGuardada = sesionDao.obtenerSesion()
+            val sesionGuardada = try {
+                sesionDao.obtenerSesion()
+            } catch (e: Exception) {
+                null
+            }
 
             val usuario = try {
                 sesionGuardada?.let { sesion ->
@@ -98,7 +100,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                         rol = RolUsuario.valueOf(sesion.rol)
                     )
                 }
-            } catch (e: IllegalArgumentException) {
+            } catch (e: Exception) {
                 null
             }
 

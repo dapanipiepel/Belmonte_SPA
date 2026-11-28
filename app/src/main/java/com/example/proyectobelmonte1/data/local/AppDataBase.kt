@@ -1,4 +1,3 @@
-
 package com.example.proyectobelmonte1.data.local
 
 import android.content.Context
@@ -29,8 +28,17 @@ abstract class AppDatabase : RoomDatabase() {
         private var INSTANCE: AppDatabase? = null
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL(
+            override fun migrate(db: SupportSQLiteDatabase) {
+
+                db.execSQL(
+                    "ALTER TABLE viajes ADD COLUMN cantidadPasajeros INTEGER NOT NULL DEFAULT 1"
+                )
+                db.execSQL(
+                    "ALTER TABLE viajes ADD COLUMN vehiculoId INTEGER"
+                )
+
+
+                db.execSQL(
                     """
                     CREATE TABLE IF NOT EXISTS `sesion` (
                         `id` INTEGER NOT NULL,
@@ -52,6 +60,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "belmonte_database"
                 )
                     .addMigrations(MIGRATION_1_2)
+                    .fallbackToDestructiveMigration(true)
                     .build()
 
                 INSTANCE = instancia
