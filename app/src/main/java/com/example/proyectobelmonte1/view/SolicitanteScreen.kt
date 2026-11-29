@@ -44,6 +44,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -61,6 +62,7 @@ import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
 import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
@@ -164,12 +166,36 @@ fun SolicitanteScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            Text(
-                text = "Solicitar un traslado",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Solicitar un traslado",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        viajeViewModel.cargarDatos()
+                        if (viajeViewModel.comunas.isEmpty()) {
+                            viajeViewModel.cargarComunas()
+                        }
+                        if (viajeViewModel.paises.isEmpty() ||
+                            viajeViewModel.tiposDocumento.isEmpty() ||
+                            viajeViewModel.empresas.isEmpty()
+                        ) {
+                            viajeViewModel.cargarCatalogosPasajero()
+                        }
+                    },
+                    enabled = !viajeViewModel.cargando
+                ) {
+                    Text(if (viajeViewModel.cargando) "Actualizando..." else "Actualizar")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -384,6 +410,15 @@ fun SolicitanteScreen(
                     singleLine = true
                 )
 
+                if (viajeViewModel.comunas.isEmpty()) {
+                    TextButton(
+                        onClick = { viajeViewModel.cargarComunas() },
+                        enabled = !viajeViewModel.cargando
+                    ) {
+                        Text("Reintentar carga de comunas")
+                    }
+                }
+
                 OutlinedTextField(
                     value = numeroVuelo,
                     onValueChange = { numeroVuelo = it.take(FormHelpers.MAX_NUMERO_VUELO_LENGTH) },
@@ -482,7 +517,14 @@ fun SolicitanteScreen(
 
         val lista = viajeViewModel.traslados
         val usandoOffline = lista.isEmpty() && viajeViewModel.viajesLocales.isNotEmpty()
-        BannerCacheOffline(visible = viajeViewModel.usandoCacheOffline || usandoOffline)
+        BannerCacheOffline(
+            visible = viajeViewModel.usandoCacheOffline || usandoOffline,
+            cargando = viajeViewModel.cargando,
+            onReintentar = {
+                viajeViewModel.cargarDatos()
+                if (viajeViewModel.comunas.isEmpty()) viajeViewModel.cargarComunas()
+            }
+        )
 
         val conteosFiltros = remember(lista, viajeViewModel.viajesLocales, usandoOffline) {
             if (!usandoOffline) {
@@ -506,9 +548,16 @@ fun SolicitanteScreen(
         val hayFiltrosActivos = filtroEstado != FiltroEstadoTraslado.TODOS || consultaBusqueda.isNotBlank()
 
         if (lista.isEmpty() && viajeViewModel.viajesLocales.isEmpty()) {
-            Text(
-                text = "Todavía no tienes solicitudes guardadas.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            EstadoListaVaciaConAccion(
+                titulo = if (viajeViewModel.cargando) "Cargando solicitudes..." else "Sin solicitudes registradas",
+                descripcion = if (viajeViewModel.cargando) {
+                    "Consultando tus traslados en el servidor."
+                } else {
+                    "Todavía no tienes solicitudes guardadas o no se pudo sincronizar el listado."
+                },
+                etiquetaAccion = "Reintentar",
+                cargando = viajeViewModel.cargando,
+                onAccion = { viajeViewModel.cargarDatos() }
             )
         } else if (lista.isNotEmpty()) {
             val listaFiltrada = remember(

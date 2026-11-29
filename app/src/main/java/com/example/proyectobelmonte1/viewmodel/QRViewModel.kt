@@ -78,14 +78,22 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
     var qrBitmap by mutableStateOf<Bitmap?>(null)
         private set
 
+    var cargando by mutableStateOf(false)
+        private set
+
     var esOffline by mutableStateOf(false)
         private set
 
     var mensajeVerificacion by mutableStateOf("")
         private set
 
+    var errorCarga by mutableStateOf("")
+        private set
+
     var seccionEvaluaciones by mutableStateOf("")
         private set
+
+    private var ownerUserIdActivo: Long = 0L
 
     private val _scannedConductor = MutableStateFlow<ConductorUiState?>(null)
     val scannedConductor: StateFlow<ConductorUiState?> = _scannedConductor.asStateFlow()
@@ -105,8 +113,30 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cargarViajeParaQR(viajeId: Long) {
         viewModelScope.launch {
+            cargando = true
+            errorCarga = ""
+            qrBitmap = null
+
             val session = sessionManager.esperarInicializacion()
             val ownerId = session?.idUsuario ?: 0L
+            if (ownerUserIdActivo != 0L && ownerId > 0L && ownerUserIdActivo != ownerId) {
+                viajeActual = null
+                qrBitmap = null
+            }
+            if (ownerId > 0L) {
+                ownerUserIdActivo = ownerId
+            }
+
+            if (ownerId <= 0L) {
+                viajeActual = null
+                esOffline = false
+                mensajeVerificacion = ""
+                errorCarga = "Debes tener una sesión activa para visualizar el código QR."
+                seccionEvaluaciones = ""
+                cargando = false
+                return@launch
+            }
+
             var viaje = viajeRepository.obtenerViajeLocalPorId(viajeId, ownerId)
             viajeActual = viaje
 
@@ -115,21 +145,48 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
                     viaje = res.datos.aViaje(ownerId)
                     viajeActual = viaje
                     esOffline = false
-                    mensajeVerificacion = "Viaje verificado con el servidor"
-                    seccionEvaluaciones = "Evaluación del conductor disponible (5.0 ★)"
+                    mensajeVerificacion = "Traslado verificado con el servidor"
+                    errorCarga = ""
+                    seccionEvaluaciones = "Sin evaluaciones registradas"
                 }
                 is Resultado.ErrorRed -> {
                     esOffline = true
-                    mensajeVerificacion = "Firma válida, estado sin verificar (modo offline)"
+                    if (viaje != null) {
+                        mensajeVerificacion = "Modo offline: datos obtenidos desde caché local sin verificación en línea."
+                        errorCarga = ""
+                    } else {
+                        mensajeVerificacion = ""
+                        errorCarga = res.mensaje
+                    }
+                    seccionEvaluaciones = "Sin evaluaciones disponibles offline"
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (res.codigo == 404) {
+                        viaje = null
+                        viajeActual = null
+                    }
+                    esOffline = false
+                    if (viaje != null) {
+                        mensajeVerificacion = "Mostrando datos locales; no se pudo verificar en línea."
+                        errorCarga = if (res.sesionExpirada) "" else res.mensaje
+                    } else {
+                        mensajeVerificacion = ""
+                        errorCarga = if (res.sesionExpirada) {
+                            ""
+                        } else {
+                            res.mensaje.ifBlank { "No se encontró el traslado para generar el código QR." }
+                        }
+                    }
                     seccionEvaluaciones = "Sin evaluaciones disponibles"
                 }
-                else -> {
-                    esOffline = viaje == null
+                is Resultado.OperacionPendiente, is Resultado.ResultadoIncierto -> {
+                    esOffline = viaje != null
                     mensajeVerificacion = if (viaje != null) {
-                        "Datos locales disponibles, no se pudo verificar con el servidor"
+                        "Verificación pendiente con el servidor."
                     } else {
-                        "No se encontró el traslado para generar QR"
+                        ""
                     }
+                    errorCarga = if (viaje == null) "No se pudo verificar el traslado." else ""
                     seccionEvaluaciones = "Sin evaluaciones disponibles"
                 }
             }
@@ -137,6 +194,7 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
             viaje?.let { v ->
                 generarCodigoQR("BELMONTE-TRSLD-${v.id}-${v.pasajero}")
             }
+            cargando = false
         }
     }
 

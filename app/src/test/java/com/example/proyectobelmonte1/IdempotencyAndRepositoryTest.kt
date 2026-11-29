@@ -497,6 +497,102 @@ class IdempotencyAndRepositoryTest {
         assertTrue(persistence.cerrarCalls >= 1)
     }
 
+    @Test
+    fun mutacionAnte502Y504ConservaIdempotencyKeyYConsultaOperacion() = runBlocking {
+        val dao = FakeViajeDao()
+        val keyStore = IdempotencyKeyStore { "clave-gw-504" }
+        val keysEnviadas = mutableListOf<String>()
+        var intento = 0
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun cambiarEstadoTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: CambiarEstadoTrasladoRequest
+            ): Response<TrasladoResponse> {
+                keysEnviadas.add(idempotencyKey)
+                intento++
+                return if (intento == 1) {
+                    Response.error(504, """{"error":"Gateway Timeout"}""".toResponseBody("application/json".toMediaType()))
+                } else {
+                    Response.success(trasladoEjemplo(id).copy(estado = "EN_CURSO"))
+                }
+            }
+
+            override suspend fun consultarOperacionTraslado(
+                tipo: String,
+                clave: String
+            ): Response<OperacionEstadoResponse> {
+                assertEquals("estado", tipo)
+                assertEquals("clave-gw-504", clave)
+                return Response.success(OperacionEstadoResponse(estado = "NO_DISPONIBLE"))
+            }
+        }
+
+        val repo = ViajeRepository(dao, api, keyStore, gson, ownerUserIdProvider = { 8L })
+        val res1 = repo.cambiarEstado(55L, "EN_CURSO")
+        assertTrue("Ante 504 + NO_DISPONIBLE debe devolver ResultadoIncierto", res1 is Resultado.ResultadoIncierto)
+
+        val res2 = repo.cambiarEstado(55L, "EN_CURSO")
+        assertTrue(res2 is Resultado.Exito)
+        assertEquals(listOf("clave-gw-504", "clave-gw-504"), keysEnviadas)
+        assertEquals(EstadoViaje.EN_CURSO, repo.obtenerViajeLocalPorId(55L, 8L)?.estado)
+    }
+
+    @Test
+    fun mutacion404PodaSoloOwnerUserIdActivoY409LimpiaClaveSinCorromperOtrosUsuarios() = runBlocking {
+        val dao = FakeViajeDao()
+        val keyStore = IdempotencyKeyStore { "clave-mut-${System.nanoTime()}" }
+        var codigoMutacion = 404
+        val keysRecibidas = mutableListOf<String>()
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoEjemplo(88L)))
+
+            override suspend fun cancelarTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: CancelarTrasladoRequest
+            ): Response<TrasladoResponse> {
+                keysRecibidas.add(idempotencyKey)
+                return when (codigoMutacion) {
+                    404 -> Response.error(
+                        404,
+                        """{"error":"Traslado no encontrado"}""".toResponseBody("application/json".toMediaType())
+                    )
+                    else -> Response.error(
+                        409,
+                        """{"error":"El traslado ya fue finalizado"}""".toResponseBody("application/json".toMediaType())
+                    )
+                }
+            }
+        }
+
+        val repoUserA = ViajeRepository(dao, api, keyStore, gson, ownerUserIdProvider = { 10L })
+        val repoUserB = ViajeRepository(dao, api, IdempotencyKeyStore(), gson, ownerUserIdProvider = { 20L })
+
+        assertTrue(repoUserA.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertTrue(repoUserB.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertEquals(88L, repoUserA.obtenerViajeLocalPorId(88L)?.id)
+        assertEquals(88L, repoUserB.obtenerViajeLocalPorId(88L)?.id)
+
+        // 404 en mutación poda solo la caché de usuario 10 y deja intacta la de usuario 20
+        val res404 = repoUserA.cancelarTraslado(88L, "Ya no aplica")
+        assertTrue(res404 is Resultado.ErrorNegocio && res404.codigo == 404)
+        assertEquals(null, repoUserA.obtenerViajeLocalPorId(88L))
+        assertEquals(88L, repoUserB.obtenerViajeLocalPorId(88L)?.id)
+
+        // 409 en mutación limpia la clave idempotente para permitir nueva intención posterior
+        codigoMutacion = 409
+        val res409a = repoUserB.cancelarTraslado(88L, "Intento 1")
+        val res409b = repoUserB.cancelarTraslado(88L, "Intento 1")
+        assertTrue(res409a is Resultado.ErrorNegocio && res409a.codigo == 409)
+        assertTrue(res409b is Resultado.ErrorNegocio && res409b.codigo == 409)
+        assertEquals(3, keysRecibidas.size)
+        assertTrue("Tras 409 debe limpiarse la clave idempotente", keysRecibidas[1] != keysRecibidas[2])
+    }
+
     private class FakeSessionPersistence : SessionPersistence {
         var actual: UserSession? = null
         var cerrarCalls: Int = 0

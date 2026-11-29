@@ -92,11 +92,17 @@ class SessionManager internal constructor(
     private val _sessionInvalidatedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sessionInvalidatedEvents: SharedFlow<Unit> = _sessionInvalidatedEvents.asSharedFlow()
 
+    private val _avisoSesionExpirada = MutableStateFlow<String?>(null)
+    val avisoSesionExpirada: StateFlow<String?> = _avisoSesionExpirada.asStateFlow()
+
     @Volatile
     private var cachedSession: UserSession? = null
 
     companion object {
         private val KEY_ENCRYPTED_SESSION = stringPreferencesKey("encrypted_session_v1")
+        private val BEARER_PREFIX_REGEX = Regex("^bearer\\s+", RegexOption.IGNORE_CASE)
+        const val MOTIVO_SESION_EXPIRADA_DEFAULT =
+            "Tu sesión expiró o fue revocada. Inicia sesión nuevamente."
 
         @Volatile
         private var instance: SessionManager? = null
@@ -107,9 +113,23 @@ class SessionManager internal constructor(
             }
         }
 
+        internal fun normalizarToken(raw: String?): String? {
+            val trimmed = raw?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            val sinPrefijo = BEARER_PREFIX_REGEX.replaceFirst(trimmed, "").trim()
+            return sinPrefijo.ifEmpty { null }
+        }
+
+        internal fun tokensEquivalentes(a: String?, b: String?): Boolean {
+            val normA = normalizarToken(a)
+            val normB = normalizarToken(b)
+            return normA != null && normA == normB
+        }
+
         internal fun extraerSessionIdDesdeJwt(token: String): String? {
             return try {
-                val parts = token.split(".")
+                val limpio = normalizarToken(token) ?: return null
+                val parts = limpio.split(".")
                 if (parts.size < 2) return null
                 val payloadBytes = Base64.getUrlDecoder().decode(parts[1])
                 val json = String(payloadBytes, StandardCharsets.UTF_8)
@@ -187,13 +207,18 @@ class SessionManager internal constructor(
             }
         }
         val session = cachedSession ?: return null
-        if (session.accessToken.isBlank() || session.estaExpirada()) {
+        val token = normalizarToken(session.accessToken) ?: return null
+        if (session.estaExpirada()) {
             return null
         }
-        return session.accessToken
+        return token
     }
 
     fun getCurrentSession(): UserSession? = cachedSession
+
+    fun consumirAvisoSesionExpirada() {
+        _avisoSesionExpirada.value = null
+    }
 
     val tokenFlow: Flow<String?> = sessionState.map { it?.accessToken }
     val userEmailFlow: Flow<String?> = sessionState.map { it?.email }
@@ -204,12 +229,13 @@ class SessionManager internal constructor(
         ahoraMillis: Long
     ): UserSession {
         val usuario = response.usuario
+        val tokenLimpio = normalizarToken(response.accessToken).orEmpty()
         val expiresAtMillis = ahoraMillis + (response.expiresIn.coerceAtLeast(0L) * 1_000L)
         val session = UserSession(
-            accessToken = response.accessToken,
+            accessToken = tokenLimpio,
             tokenType = response.tokenType?.ifBlank { "Bearer" } ?: "Bearer",
             expiresAtEpochMillis = expiresAtMillis,
-            sesionId = extraerSessionIdDesdeJwt(response.accessToken),
+            sesionId = extraerSessionIdDesdeJwt(tokenLimpio),
             idUsuario = usuario.idUsuario,
             idPersona = usuario.idPersona,
             nombreCompleto = usuario.nombreCompleto.orEmpty(),
@@ -217,15 +243,17 @@ class SessionManager internal constructor(
             rol = usuario.rol.orEmpty().uppercase(),
             activo = usuario.activo
         )
+        _avisoSesionExpirada.value = null
         guardarSesion(session)
         return session
     }
 
     suspend fun guardarSesion(session: UserSession) {
-        val json = gson.toJson(session)
+        val normalizada = session.copy(accessToken = normalizarToken(session.accessToken).orEmpty())
+        val json = gson.toJson(normalizada)
         val encrypted = cipher.encrypt(json)
-        cachedSession = session
-        _sessionState.value = session
+        cachedSession = normalizada
+        _sessionState.value = normalizada
         appContext.dataStore.edit { preferences ->
             preferences.clear()
             preferences[KEY_ENCRYPTED_SESSION] = encrypted
@@ -247,10 +275,18 @@ class SessionManager internal constructor(
      * Invocado ante HTTP 401 en rutas protegidas: invalida la sesión local y emite evento
      * para limpiar caché/ViewModels y redirigir a Login.
      */
-    fun notificarSesionInvalida() {
+    fun notificarSesionInvalida(
+        motivo: String = MOTIVO_SESION_EXPIRADA_DEFAULT,
+        tokenFallido: String? = null
+    ) {
+        val currentToken = normalizarToken(cachedSession?.accessToken)
+        if (tokenFallido != null && currentToken != null && !tokensEquivalentes(tokenFallido, currentToken)) {
+            return
+        }
         val hadSession = cachedSession != null
         cachedSession = null
         _sessionState.value = null
+        _avisoSesionExpirada.value = motivo.ifBlank { MOTIVO_SESION_EXPIRADA_DEFAULT }
         scope.launch {
             try {
                 appContext.dataStore.edit { preferences ->

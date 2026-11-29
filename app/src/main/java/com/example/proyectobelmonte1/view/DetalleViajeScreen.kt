@@ -1,9 +1,5 @@
 package com.example.proyectobelmonte1.view
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -48,12 +44,14 @@ import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.FormularioAsignarConductorVehiculo
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
 import com.example.proyectobelmonte1.view.components.ItemHistorialTimeline
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 private enum class ModoAccionDetalle {
@@ -111,8 +109,9 @@ fun DetalleViajeScreen(
         )
     }
 
-    val acciones = remember(rolEfectivo, datos.estado) {
-        TrasladoUiRules.accionesPara(rolEfectivo, datos.estado)
+    val modoOfflineDetalle = datos.desdeCacheOffline || viajeViewModel.usandoCacheOffline
+    val acciones = remember(rolEfectivo, datos.estado, modoOfflineDetalle) {
+        TrasladoUiRules.accionesEfectivas(rolEfectivo, datos.estado, modoOfflineDetalle)
     }
 
     val conductoresActivos = remember(viajeViewModel.conductoresActivos) {
@@ -182,83 +181,103 @@ fun DetalleViajeScreen(
             }
 
             BannerCacheOffline(
-                visible = datos.desdeCacheOffline,
-                texto = "Sin conexión: mostrando último estado guardado en caché local. Algunas acciones requieren conexión."
+                visible = datos.desdeCacheOffline || (viajeViewModel.usandoCacheOffline && traslado != null),
+                texto = "Sin conexión: mostrando último estado guardado en caché local. Algunas acciones requieren conexión.",
+                cargando = viajeViewModel.cargando,
+                onReintentar = { viajeViewModel.cargarDetalle(viajeId) }
             )
 
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            if (traslado == null && viajeLocal == null && !viajeViewModel.cargando) {
+                EstadoListaVaciaConAccion(
+                    titulo = "Traslado #$viajeId no disponible",
+                    descripcion = "No se encontró el traslado en el servidor ni en la caché local de tu cuenta.",
+                    etiquetaAccion = "Reintentar",
+                    cargando = viajeViewModel.cargando,
+                    onAccion = { viajeViewModel.cargarDetalle(viajeId) }
+                )
+            } else {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    EncabezadoTarjetaTraslado(
-                        trasladoId = viajeId,
-                        estado = datos.estado,
-                        numeroVuelo = datos.numeroVuelo
-                    )
-
-                    BloqueRutaResumen(
-                        origen = datos.origenDisplay,
-                        destino = datos.destinoDisplay,
-                        fechaInicio = datos.fechaInicio,
-                        fechaTermino = datos.fechaTermino,
-                        pasajeros = datos.pasajeros,
-                        conductor = datos.conductor,
-                        vehiculo = datos.vehiculo
-                    )
-
-                    if (mensajePrecision.isNotBlank()) {
-                        Text(
-                            text = mensajePrecision,
-                            color = MaterialTheme.colorScheme.secondary,
-                            style = MaterialTheme.typography.bodySmall
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        EncabezadoTarjetaTraslado(
+                            trasladoId = viajeId,
+                            estado = datos.estado,
+                            numeroVuelo = datos.numeroVuelo
                         )
-                    }
 
-                    if (acciones.puedeNavegarMapa) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    abrirNavegacion(
-                                        context,
-                                        datos.origenDireccionRaw,
-                                        datos.latOrigen,
-                                        datos.lngOrigen
-                                    ) { msg -> mensajePrecision = msg }
-                                },
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Ir a Origen")
-                            }
+                        BloqueRutaResumen(
+                            origen = datos.origenDisplay,
+                            destino = datos.destinoDisplay,
+                            fechaInicio = datos.fechaInicio,
+                            fechaTermino = datos.fechaTermino,
+                            pasajeros = datos.pasajeros,
+                            conductor = datos.conductor,
+                            vehiculo = datos.vehiculo
+                        )
 
-                            Button(
-                                onClick = {
-                                    abrirNavegacion(
-                                        context,
-                                        datos.destinoDireccionRaw,
-                                        datos.latDestino,
-                                        datos.lngDestino
-                                    ) { msg -> mensajePrecision = msg }
-                                },
-                                modifier = Modifier.weight(1f)
+                        if (acciones.esEstadoTerminal) {
+                            Text(
+                                text = "Este traslado se encuentra en estado terminal (${TrasladoUiRules.etiquetaEstado(datos.estado)}) y no admite modificaciones.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (mensajePrecision.isNotBlank()) {
+                            Text(
+                                text = mensajePrecision,
+                                color = MaterialTheme.colorScheme.secondary,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+
+                        if (acciones.puedeNavegarMapa) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Text("Ir a Destino")
+                                Button(
+                                    onClick = {
+                                        abrirNavegacionGpsExterna(
+                                            context,
+                                            datos.origenDireccionRaw,
+                                            datos.latOrigen,
+                                            datos.lngOrigen
+                                        ) { msg -> mensajePrecision = msg }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Ir a Origen")
+                                }
+
+                                Button(
+                                    onClick = {
+                                        abrirNavegacionGpsExterna(
+                                            context,
+                                            datos.destinoDireccionRaw,
+                                            datos.latDestino,
+                                            datos.lngDestino
+                                        ) { msg -> mensajePrecision = msg }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Ir a Destino")
+                                }
                             }
                         }
-                    }
 
-                    if (navController != null && acciones.puedeVerQr) {
-                        OutlinedButton(
-                            onClick = { navController.navigate("${Routes.CONDUCTOR_QR}/$viajeId") },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Ver Código QR del Viaje")
+                        if (navController != null && acciones.puedeVerQr) {
+                            OutlinedButton(
+                                onClick = { navController.navigate("${Routes.CONDUCTOR_QR}/$viajeId") },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Ver Código QR del Viaje")
+                            }
                         }
                     }
                 }
@@ -458,45 +477,6 @@ fun DetalleViajeScreen(
             ) {
                 Text("Volver")
             }
-        }
-    }
-}
-
-private fun abrirNavegacion(
-    context: Context,
-    direccion: String,
-    latitud: Double?,
-    longitud: Double?,
-    onAvisoPrecision: (String) -> Unit
-) {
-    val tieneCoordenadas = latitud != null && longitud != null
-
-    if (!tieneCoordenadas) {
-        onAvisoPrecision("Navegando por dirección, la ubicación exacta puede variar.")
-    } else {
-        onAvisoPrecision("")
-    }
-
-    val destinoQuery = if (tieneCoordenadas) {
-        "$latitud,$longitud"
-    } else {
-        Uri.encode(direccion)
-    }
-
-    val uriWaze = Uri.parse("https://waze.com/ul?q=$destinoQuery&navigate=yes")
-    val intentWaze = Intent(Intent.ACTION_VIEW, uriWaze).apply {
-        setPackage("com.waze")
-    }
-
-    try {
-        context.startActivity(intentWaze)
-    } catch (_: ActivityNotFoundException) {
-        try {
-            val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destinoQuery&travelmode=driving")
-            val intentMaps = Intent(Intent.ACTION_VIEW, uriMaps)
-            context.startActivity(intentMaps)
-        } catch (_: ActivityNotFoundException) {
-            onAvisoPrecision("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
         }
     }
 }

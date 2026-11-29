@@ -191,7 +191,8 @@ class ViajeRepository(
         return ejecutarMutacionIdempotente(
             tipoOperacion = "asignacion",
             intentKey = intentKey,
-            explicitKey = idempotencyKey
+            explicitKey = idempotencyKey,
+            trasladoId = trasladoId
         ) { api, clave -> api.asignarTraslado(trasladoId, clave, request) }
     }
 
@@ -204,7 +205,8 @@ class ViajeRepository(
         return ejecutarMutacionIdempotente(
             tipoOperacion = "edicion",
             intentKey = intentKey,
-            explicitKey = idempotencyKey
+            explicitKey = idempotencyKey,
+            trasladoId = trasladoId
         ) { api, clave -> api.editarRutaTraslado(trasladoId, clave, request) }
     }
 
@@ -219,7 +221,8 @@ class ViajeRepository(
         return ejecutarMutacionIdempotente(
             tipoOperacion = "estado",
             intentKey = intentKey,
-            explicitKey = idempotencyKey
+            explicitKey = idempotencyKey,
+            trasladoId = trasladoId
         ) { api, clave -> api.cambiarEstadoTraslado(trasladoId, clave, request) }
     }
 
@@ -233,7 +236,8 @@ class ViajeRepository(
         return ejecutarMutacionIdempotente(
             tipoOperacion = "cancelacion",
             intentKey = intentKey,
-            explicitKey = idempotencyKey
+            explicitKey = idempotencyKey,
+            trasladoId = trasladoId
         ) { api, clave -> api.cancelarTraslado(trasladoId, clave, request) }
     }
 
@@ -241,6 +245,7 @@ class ViajeRepository(
         tipoOperacion: String,
         intentKey: String,
         explicitKey: String?,
+        trasladoId: Long? = null,
         call: suspend (ApiService, String) -> Response<TrasladoResponse>
     ): Resultado<TrasladoResponse> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible. Conexión requerida.")
@@ -257,10 +262,15 @@ class ViajeRepository(
                     keyStore.clear(intentKey)
                     Resultado.Exito(traslado)
                 }
-                response.code() == 503 -> {
+                response.code() in setOf(502, 503, 504) -> {
                     consultarOperacion(api, tipoOperacion, clave, intentKey, ownerUserId)
                 }
                 else -> {
+                    if (response.code() == 404 && trasladoId != null && ownerUserId > 0L) {
+                        viajeDao.obtenerViajePorId(ownerUserId, trasladoId)?.let { obsoleto ->
+                            viajeDao.eliminarViaje(obsoleto)
+                        }
+                    }
                     keyStore.clear(intentKey)
                     Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
                 }

@@ -1,9 +1,5 @@
 package com.example.proyectobelmonte1.view
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,6 +19,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -43,12 +41,14 @@ import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
 import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
@@ -121,12 +121,30 @@ fun ConductorScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            Text(
-                text = "Panel del Conductor",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Panel del Conductor",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        viajeViewModel.cargarDatos()
+                        if (viajeViewModel.comunas.isEmpty()) {
+                            viajeViewModel.cargarComunas()
+                        }
+                    },
+                    enabled = !viajeViewModel.cargando
+                ) {
+                    Text(if (viajeViewModel.cargando) "Actualizando..." else "Actualizar")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -155,7 +173,14 @@ fun ConductorScreen(
                 }
             }
 
-            BannerCacheOffline(visible = viajeViewModel.usandoCacheOffline || usandoOffline)
+            BannerCacheOffline(
+                visible = viajeViewModel.usandoCacheOffline || usandoOffline,
+                cargando = viajeViewModel.cargando,
+                onReintentar = {
+                    viajeViewModel.cargarDatos()
+                    if (viajeViewModel.comunas.isEmpty()) viajeViewModel.cargarComunas()
+                }
+            )
 
             Text(
                 text = "Tus viajes asignados",
@@ -178,9 +203,16 @@ fun ConductorScreen(
             val hayFiltrosActivos = filtroEstado != FiltroEstadoTraslado.TODOS || consultaBusqueda.isNotBlank()
 
             if (remotosConductor.isEmpty() && localesConductor.isEmpty()) {
-                Text(
-                    text = "No tienes viajes asignados de momento.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                EstadoListaVaciaConAccion(
+                    titulo = if (viajeViewModel.cargando) "Cargando viajes..." else "Sin viajes asignados",
+                    descripcion = if (viajeViewModel.cargando) {
+                        "Consultando tus traslados asignados en el servidor."
+                    } else {
+                        "No tienes viajes asignados de momento o no se pudo sincronizar la lista."
+                    },
+                    etiquetaAccion = "Reintentar",
+                    cargando = viajeViewModel.cargando,
+                    onAccion = { viajeViewModel.cargarDatos() }
                 )
             } else if (remotosConductor.isNotEmpty()) {
                 val filtrados = remember(
@@ -286,6 +318,7 @@ fun ConductorScreen(
                             estado = v.estado.name,
                             numeroVuelo = v.numeroVuelo,
                             cargando = viajeViewModel.cargando,
+                            modoOffline = true,
                             onCambiarEstado = { nuevoEstado, motivo ->
                                 viajeViewModel.cambiarEstado(v.id, nuevoEstado, motivo)
                             },
@@ -337,6 +370,7 @@ private fun TarjetaViajeConductor(
     estado: String,
     numeroVuelo: String?,
     cargando: Boolean,
+    modoOffline: Boolean = false,
     onCambiarEstado: (EstadoViaje, String?) -> Unit,
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit,
@@ -345,7 +379,9 @@ private fun TarjetaViajeConductor(
     val context = LocalContext.current
     var mostrandoCancelacion by rememberSaveable(trasladoId) { mutableStateOf(false) }
     var avisoPrecision by rememberSaveable(trasladoId) { mutableStateOf("") }
-    val acciones = remember(estado) { TrasladoUiRules.accionesPara("CONDUCTOR", estado) }
+    val acciones = remember(estado, modoOffline) {
+        TrasladoUiRules.accionesEfectivas("CONDUCTOR", estado, modoOffline)
+    }
 
     LaunchedEffect(acciones.puedeCancelar) {
         if (!acciones.puedeCancelar) {
@@ -376,6 +412,14 @@ private fun TarjetaViajeConductor(
                 vehiculo = vehiculo
             )
 
+            if (modoOffline) {
+                Text(
+                    text = "Sin conexión: iniciar, finalizar o cancelar requiere internet.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
             if (avisoPrecision.isNotBlank()) {
                 Text(
                     text = avisoPrecision,
@@ -393,7 +437,7 @@ private fun TarjetaViajeConductor(
 
                 Button(
                     onClick = {
-                        abrirRutaNavegacion(context, dir, lat, lng) { aviso ->
+                        abrirNavegacionGpsExterna(context, dir, lat, lng) { aviso ->
                             avisoPrecision = aviso
                         }
                     },
@@ -467,37 +511,6 @@ private fun TarjetaViajeConductor(
                     }
                 }
             }
-        }
-    }
-}
-
-private fun abrirRutaNavegacion(
-    context: Context,
-    direccion: String,
-    latitud: Double?,
-    longitud: Double?,
-    onAviso: (String) -> Unit
-) {
-    val tieneCoords = latitud != null && longitud != null
-    if (!tieneCoords) {
-        onAviso("Navegando por dirección, la ubicación exacta puede variar.")
-    } else {
-        onAviso("")
-    }
-
-    val query = if (tieneCoords) "$latitud,$longitud" else Uri.encode(direccion)
-
-    val uriWaze = Uri.parse("https://waze.com/ul?q=$query&navigate=yes")
-    val intentWaze = Intent(Intent.ACTION_VIEW, uriWaze).apply { setPackage("com.waze") }
-
-    try {
-        context.startActivity(intentWaze)
-    } catch (_: ActivityNotFoundException) {
-        try {
-            val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving")
-            context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
-        } catch (_: ActivityNotFoundException) {
-            onAviso("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
         }
     }
 }

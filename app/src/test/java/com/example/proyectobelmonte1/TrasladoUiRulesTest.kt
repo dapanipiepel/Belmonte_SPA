@@ -282,6 +282,51 @@ class TrasladoUiRulesTest {
         val nuevo3 = traslado(3L, "PENDIENTE", 1L, "E", 2L, "F", null, null, null)
         val conNuevo = TrasladoUiRules.reconciliarTrasladoEnLista(actualizada, nuevo3)
         assertEquals(listOf(3L, 1L, 2L), conNuevo.map { it.id })
+
+        // Eliminación ante 404 conserva el resto de la lista intacta
+        val sinUno = TrasladoUiRules.eliminarTrasladoDeLista(conNuevo, 1L)
+        assertEquals(listOf(3L, 2L), sinUno.map { it.id })
+    }
+
+    @Test
+    fun reglasDeErrorYModoOfflineMantienenAccionesYMensajesClaros() {
+        assertTrue(TrasladoUiRules.requiereRefrescoServidorTrasError(409))
+        assertTrue(TrasladoUiRules.requiereRefrescoServidorTrasError(404))
+        assertFalse(TrasladoUiRules.requiereRefrescoServidorTrasError(400))
+        assertFalse(TrasladoUiRules.requiereRefrescoServidorTrasError(403))
+
+        val msg409 = TrasladoUiRules.formatearMensajeErrorNegocio(
+            codigoHttp = 409,
+            mensajeServidor = "El traslado ya fue cancelado.",
+            esMutacionTraslado = true
+        )
+        assertTrue(msg409.contains("El traslado ya fue cancelado."))
+        assertTrue(msg409.contains("actualizó", ignoreCase = true))
+
+        assertEquals(
+            "El traslado ya no existe o dejó de estar disponible.",
+            TrasladoUiRules.formatearMensajeErrorNegocio(404, "")
+        )
+        assertEquals(
+            "No tienes permisos para realizar esta acción.",
+            TrasladoUiRules.formatearMensajeErrorNegocio(403, "")
+        )
+        assertTrue(
+            TrasladoUiRules.formatearMensajeErrorNegocio(429, "").contains("Demasiadas solicitudes")
+        )
+
+        // En modo offline, el conductor conserva mapa y QR pero no puede mutar estado ni cancelar
+        val condOffline = TrasladoUiRules.accionesEfectivas("CONDUCTOR", "ASIGNADO", modoOffline = true)
+        assertFalse(condOffline.puedeIniciarViaje)
+        assertFalse(condOffline.puedeFinalizarViaje)
+        assertFalse(condOffline.puedeCancelar)
+        assertNull(condOffline.siguienteEstadoConductor)
+        assertTrue(condOffline.puedeNavegarMapa)
+        assertTrue(condOffline.puedeVerQr)
+
+        val adminOffline = TrasladoUiRules.accionesEfectivas("ADMINISTRADOR", "PENDIENTE", modoOffline = true)
+        assertFalse(adminOffline.tieneAccionesGestion)
+        assertTrue(adminOffline.puedeNavegarMapa)
     }
 
     private fun traslado(

@@ -54,6 +54,7 @@ import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
 import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
@@ -170,12 +171,36 @@ fun AdministradorScreen(
                 fontWeight = FontWeight.Bold
             )
 
-            Text(
-                text = "Panel del Administrador",
-                color = MaterialTheme.colorScheme.onBackground,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Panel del Administrador",
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = {
+                        viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                        if (viajeViewModel.comunas.isEmpty()) {
+                            viajeViewModel.cargarComunas()
+                        }
+                        if (viajeViewModel.tiposVehiculo.isEmpty() ||
+                            viajeViewModel.marcasVehiculo.isEmpty() ||
+                            viajeViewModel.modelosVehiculo.isEmpty()
+                        ) {
+                            viajeViewModel.cargarCatalogosVehiculos()
+                        }
+                    },
+                    enabled = !viajeViewModel.cargando
+                ) {
+                    Text(if (viajeViewModel.cargando) "Actualizando..." else "Actualizar")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -204,13 +229,22 @@ fun AdministradorScreen(
                 }
             }
 
-            BannerCacheOffline(visible = viajeViewModel.usandoCacheOffline || usandoOffline)
+            BannerCacheOffline(
+                visible = viajeViewModel.usandoCacheOffline || usandoOffline,
+                cargando = viajeViewModel.cargando,
+                onReintentar = {
+                    viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                }
+            )
 
             if (viajeViewModel.mensaje.isNotBlank()) {
                 val esError = viajeViewModel.mensaje.startsWith("Error", ignoreCase = true) ||
                     viajeViewModel.mensaje.contains("ORA-", ignoreCase = true) ||
                     viajeViewModel.mensaje.contains("Sin conexión", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("requiere conexión", ignoreCase = true)
+                    viajeViewModel.mensaje.contains("requiere conexión", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("conflicto", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("no existe", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("no tienes permisos", ignoreCase = true)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -221,16 +255,27 @@ fun AdministradorScreen(
                         }
                     )
                 ) {
-                    Text(
-                        text = viajeViewModel.mensaje,
-                        color = if (esError) {
-                            MaterialTheme.colorScheme.onErrorContainer
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        },
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(12.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = viajeViewModel.mensaje,
+                            color = if (esError) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            },
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(onClick = { viajeViewModel.limpiarMensaje() }) {
+                            Text("Cerrar")
+                        }
+                    }
                 }
             }
 
@@ -263,7 +308,13 @@ fun AdministradorScreen(
             }
 
             if (viajeViewModel.vehiculos.isEmpty()) {
-                Text("No se cargaron vehículos de la flota.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EstadoListaVaciaConAccion(
+                    titulo = "Flota sin cargar",
+                    descripcion = "No se cargaron vehículos de la flota en este momento.",
+                    etiquetaAccion = "Reintentar",
+                    cargando = viajeViewModel.cargando,
+                    onAccion = { viajeViewModel.cargarVehiculos(soloActivos = false) }
+                )
             } else {
                 viajeViewModel.vehiculos.forEach { vehiculo ->
                     Card(
@@ -332,9 +383,18 @@ fun AdministradorScreen(
             }
 
             if (listaRemota.isEmpty() && viajeViewModel.viajesLocales.isEmpty()) {
-                Text(
-                    text = "No hay traslados registrados de momento.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                EstadoListaVaciaConAccion(
+                    titulo = if (viajeViewModel.cargando) "Cargando traslados..." else "Sin traslados registrados",
+                    descripcion = if (viajeViewModel.cargando) {
+                        "Consultando el estado más reciente de los traslados."
+                    } else {
+                        "No hay traslados registrados o no se pudo conectar con el servidor."
+                    },
+                    etiquetaAccion = "Reintentar",
+                    cargando = viajeViewModel.cargando,
+                    onAccion = {
+                        viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                    }
                 )
             } else if (usandoOffline) {
                 val localesFiltrados = remember(

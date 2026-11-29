@@ -1,5 +1,9 @@
 package com.example.proyectobelmonte1.view.components
 
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -155,7 +159,9 @@ fun VueloBadge(
 fun BannerCacheOffline(
     visible: Boolean,
     modifier: Modifier = Modifier,
-    texto: String = "Modo offline: mostrando últimos traslados guardados en caché local para tu cuenta."
+    texto: String = "Modo offline: mostrando últimos traslados guardados en caché local para tu cuenta.",
+    cargando: Boolean = false,
+    onReintentar: (() -> Unit)? = null
 ) {
     if (!visible) return
     Card(
@@ -164,25 +170,117 @@ fun BannerCacheOffline(
             containerColor = Color(0xFF3B2E13)
         )
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.CloudOff,
-                contentDescription = "Offline",
-                tint = Color(0xFFFBBF24),
-                modifier = Modifier.size(20.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CloudOff,
+                    contentDescription = "Offline",
+                    tint = Color(0xFFFBBF24),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = texto,
+                    color = Color(0xFFFDE68A),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (onReintentar != null) {
+                TextButton(
+                    onClick = onReintentar,
+                    enabled = !cargando
+                ) {
+                    Text(
+                        text = if (cargando) "Reintentando..." else "Reintentar conexión",
+                        color = Color(0xFFFBBF24),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun EstadoListaVaciaConAccion(
+    titulo: String,
+    descripcion: String,
+    modifier: Modifier = Modifier,
+    etiquetaAccion: String? = null,
+    cargando: Boolean = false,
+    onAccion: (() -> Unit)? = null
+) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = titulo,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = texto,
-                color = Color(0xFFFDE68A),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = FontWeight.Medium
+                text = descripcion,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium
             )
+            if (!etiquetaAccion.isNullOrBlank() && onAccion != null) {
+                OutlinedButton(
+                    onClick = onAccion,
+                    enabled = !cargando
+                ) {
+                    Text(if (cargando) "Actualizando..." else etiquetaAccion)
+                }
+            }
+        }
+    }
+}
+
+fun abrirNavegacionGpsExterna(
+    context: Context,
+    direccion: String,
+    latitud: Double?,
+    longitud: Double?,
+    onAviso: (String) -> Unit
+) {
+    val tieneCoords = latitud != null && longitud != null
+    if (!tieneCoords) {
+        onAviso("Navegando por dirección, la ubicación exacta puede variar.")
+    } else {
+        onAviso("")
+    }
+
+    val query = if (tieneCoords) "$latitud,$longitud" else Uri.encode(direccion)
+    val uriWaze = Uri.parse("https://waze.com/ul?q=$query&navigate=yes")
+    val intentWaze = Intent(Intent.ACTION_VIEW, uriWaze).apply { setPackage("com.waze") }
+
+    try {
+        context.startActivity(intentWaze)
+    } catch (_: ActivityNotFoundException) {
+        try {
+            val uriMaps = Uri.parse(
+                "https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving"
+            )
+            context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
+        } catch (_: ActivityNotFoundException) {
+            onAviso("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
         }
     }
 }

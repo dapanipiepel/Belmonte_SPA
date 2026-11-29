@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,7 @@ fun LoginScreen(
     val cargando = loginViewModel.cargando
     val errorMensaje = loginViewModel.errorMensaje
     val infoMensaje = loginViewModel.infoMensaje
+    val avisoSesionExpirada by authViewModel.avisoSesionExpirada.collectAsState()
 
     var mostrarActivarDialog by rememberSaveable { mutableStateOf(false) }
     var mostrarRecuperarDialog by rememberSaveable { mutableStateOf(false) }
@@ -74,8 +76,21 @@ fun LoginScreen(
         }
     }
 
+    LaunchedEffect(avisoSesionExpirada) {
+        val aviso = avisoSesionExpirada
+        if (!aviso.isNullOrBlank()) {
+            snackbarHostState.showSnackbar(aviso)
+            authViewModel.consumirAvisoSesionExpirada()
+        }
+    }
+
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.imePadding()
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(

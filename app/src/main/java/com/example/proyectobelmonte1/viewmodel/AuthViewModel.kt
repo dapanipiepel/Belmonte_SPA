@@ -29,6 +29,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     val sessionState: StateFlow<UserSession?> = sessionManager.sessionState
     val sessionInvalidatedEvents: SharedFlow<Unit> = sessionManager.sessionInvalidatedEvents
+    val avisoSesionExpirada: StateFlow<String?> = sessionManager.avisoSesionExpirada
 
     private val _userRole = MutableStateFlow("")
     val userRole: StateFlow<String> = _userRole.asStateFlow()
@@ -62,9 +63,14 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun iniciarSesion(email: String, role: String, nombre: String = "") {
+        sessionManager.consumirAvisoSesionExpirada()
         _userEmail.value = email
         _userRole.value = role.uppercase()
         _userName.value = nombre
+    }
+
+    fun consumirAvisoSesionExpirada() {
+        sessionManager.consumirAvisoSesionExpirada()
     }
 
     fun limpiarSesionLocal() {

@@ -196,6 +196,55 @@ object TrasladoUiRules {
         }
     }
 
+    fun accionesEfectivas(
+        rol: String?,
+        estado: String?,
+        modoOffline: Boolean
+    ): AccionesTraslado {
+        val base = accionesPara(rol, estado)
+        if (!modoOffline) return base
+        return base.copy(
+            puedeAsignar = false,
+            puedeReasignar = false,
+            puedeEditarRuta = false,
+            puedeCancelar = false,
+            puedeIniciarViaje = false,
+            puedeFinalizarViaje = false,
+            siguienteEstadoConductor = null
+        )
+    }
+
+    fun eliminarTrasladoDeLista(
+        lista: List<TrasladoResponse>,
+        trasladoId: Long
+    ): List<TrasladoResponse> = lista.filterNot { it.id == trasladoId }
+
+    fun requiereRefrescoServidorTrasError(codigoHttp: Int): Boolean =
+        codigoHttp == 409 || codigoHttp == 404
+
+    fun formatearMensajeErrorNegocio(
+        codigoHttp: Int,
+        mensajeServidor: String,
+        esMutacionTraslado: Boolean = false
+    ): String {
+        val limpio = mensajeServidor.trim()
+        return when (codigoHttp) {
+            403 -> limpio.ifBlank { "No tienes permisos para realizar esta acción." }
+            404 -> limpio.ifBlank { "El traslado ya no existe o dejó de estar disponible." }
+            409 -> {
+                val base = limpio.ifBlank { "El traslado cambió en el servidor y ya no admite esta acción." }
+                if (esMutacionTraslado && !base.contains("actualizó", ignoreCase = true)) {
+                    "$base Se actualizó la vista con el estado vigente."
+                } else {
+                    base
+                }
+            }
+            429 -> limpio.ifBlank { "Demasiadas solicitudes. Espera unos segundos e inténtalo nuevamente." }
+            502, 503, 504 -> limpio.ifBlank { "Servicio temporalmente no disponible. Intenta nuevamente en unos segundos." }
+            else -> limpio.ifBlank { "No se pudo completar la operación (HTTP $codigoHttp)." }
+        }
+    }
+
     fun filtrosParaRol(rol: String?): List<FiltroEstadoTraslado> = when (normalizarRol(rol)) {
         "ADMINISTRADOR" -> listOf(
             FiltroEstadoTraslado.TODOS,
