@@ -1,12 +1,14 @@
 package com.example.proyectobelmonte1.model
 
 import androidx.room.Entity
-import androidx.room.PrimaryKey
 
-@Entity(tableName = "viajes")
+@Entity(
+    tableName = "viajes",
+    primaryKeys = ["ownerUserId", "id"]
+)
 data class Viaje(
-    @PrimaryKey(autoGenerate = false)
-    val id: Long = 0,
+    val id: Long = 0L,
+    val ownerUserId: Long = 0L,
     val pasajero: String,
     val fecha: String,
     val hora: String,

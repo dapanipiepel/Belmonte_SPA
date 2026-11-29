@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -19,6 +20,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,6 +53,7 @@ import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SelectorFechaHoraRow
+import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import java.time.LocalDate
@@ -68,11 +73,19 @@ fun AdministradorScreen(
     authViewModel: AuthViewModel = viewModel()
 ) {
     var mostrarDialogoNuevoVehiculo by rememberSaveable { mutableStateOf(false) }
+    var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosVehiculos()
+    }
+
+    LaunchedEffect(viajeViewModel.mensajeEventId) {
+        if (viajeViewModel.mensajeEventId > 0L && viajeViewModel.mensaje.isNotBlank()) {
+            snackbarHostState.showSnackbar(viajeViewModel.mensaje)
+        }
     }
 
     val conductoresActivos = remember(viajeViewModel.conductoresActivos) {
@@ -85,43 +98,61 @@ fun AdministradorScreen(
     val pendientes = viajeViewModel.traslados.filter { it.estadoSeguro == "PENDIENTE" }
     val enGestion = viajeViewModel.traslados.filter { it.estadoSeguro != "PENDIENTE" }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-
-        Text(
-            text = "BELMONTE",
-            color = MaterialTheme.colorScheme.primary,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Text(
-            text = "Panel del Administrador",
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Button(
-            onClick = {
-                viajeViewModel.limpiarEstado()
-                authViewModel.cerrarSesion {
-                    navController.navigate(Routes.LOGIN) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
+    Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Cerrar sesión")
-        }
+
+            Text(
+                text = "BELMONTE",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = "Panel del Administrador",
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { mostrarSesiones = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Sesiones")
+                }
+
+                Button(
+                    onClick = {
+                        viajeViewModel.limpiarEstado()
+                        authViewModel.cerrarSesion {
+                            navController.navigate(Routes.LOGIN) {
+                                popUpTo(0) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cerrar sesión")
+                }
+            }
 
         if (viajeViewModel.mensaje.isNotBlank()) {
             val esError = viajeViewModel.mensaje.startsWith("Error", ignoreCase = true) ||
@@ -341,6 +372,22 @@ fun AdministradorScreen(
                 )
             }
         }
+        }
+    }
+
+    if (mostrarSesiones) {
+        SesionesActivasDialog(
+            authViewModel = authViewModel,
+            onDismiss = { mostrarSesiones = false },
+            onSesionActualRevocada = {
+                mostrarSesiones = false
+                viajeViewModel.limpiarEstado()
+                navController.navigate(Routes.LOGIN) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        )
     }
 
     if (mostrarDialogoNuevoVehiculo) {
@@ -409,14 +456,25 @@ private fun TarjetaAsignacionAdmin(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val origenLabel = comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
+            val destinoLabel = comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
+            val dirOrigen = traslado.origen?.direccionSegura ?: "Origen"
+            val dirDestino = traslado.destino?.direccionSegura ?: "Destino"
+            val origenTxt = if (!origenLabel.isNullOrBlank() && !dirOrigen.contains(origenLabel, ignoreCase = true)) {
+                "$dirOrigen ($origenLabel)"
+            } else dirOrigen
+            val destinoTxt = if (!destinoLabel.isNullOrBlank() && !dirDestino.contains(destinoLabel, ignoreCase = true)) {
+                "$dirDestino ($destinoLabel)"
+            } else dirDestino
+
             Text(
-                text = "#${traslado.id} · ${traslado.origen?.direccionSegura ?: "Origen"} → ${traslado.destino?.direccionSegura ?: "Destino"}",
+                text = "#${traslado.id} · $origenTxt → $destinoTxt",
                 fontWeight = FontWeight.Bold
             )
             Text(text = "Pasajeros: ${traslado.resumenPasajeros}")
-            Text(text = "Inicio: ${traslado.fechaHoraViaje.orEmpty()}")
+            Text(text = "Inicio: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje)}")
             if (!traslado.fechaHoraTerminoEstimado.isNullOrBlank()) {
-                Text(text = "Término est.: ${traslado.fechaHoraTerminoEstimado}")
+                Text(text = "Término est.: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado)}")
             }
             if (!traslado.numeroVuelo.isNullOrBlank()) {
                 Text(text = "Vuelo: ${traslado.numeroVuelo}")
@@ -597,11 +655,25 @@ private fun TarjetaGestionAdmin(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            val origenLabel = comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
+            val destinoLabel = comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
+            val dirOrigen = traslado.origen?.direccionSegura ?: "Origen"
+            val dirDestino = traslado.destino?.direccionSegura ?: "Destino"
+            val origenTxt = if (!origenLabel.isNullOrBlank() && !dirOrigen.contains(origenLabel, ignoreCase = true)) {
+                "$dirOrigen ($origenLabel)"
+            } else dirOrigen
+            val destinoTxt = if (!destinoLabel.isNullOrBlank() && !dirDestino.contains(destinoLabel, ignoreCase = true)) {
+                "$dirDestino ($destinoLabel)"
+            } else dirDestino
+
             Text(
-                text = "#${traslado.id} · ${traslado.origen?.direccionSegura ?: "Origen"} → ${traslado.destino?.direccionSegura ?: "Destino"}",
+                text = "#${traslado.id} · $origenTxt → $destinoTxt",
                 fontWeight = FontWeight.Bold
             )
             Text(text = "Pasajeros: ${traslado.resumenPasajeros}")
+            if (!traslado.fechaHoraViaje.isNullOrBlank()) {
+                Text(text = "Inicio: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje)}")
+            }
             Text(text = "Conductor: $descripcionConductor")
             Text(text = "Vehículo: $descripcionVehiculo")
             if (!traslado.numeroVuelo.isNullOrBlank()) {

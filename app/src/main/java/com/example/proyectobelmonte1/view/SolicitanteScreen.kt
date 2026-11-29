@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +31,9 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -56,6 +60,7 @@ import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SelectorFechaHoraRow
+import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import kotlinx.coroutines.launch
@@ -78,6 +83,8 @@ fun SolicitanteScreen(
     var pasajerosSeleccionados by remember { mutableStateOf<List<PasajeroDto>>(emptyList()) }
     var busquedaPasajero by rememberSaveable { mutableStateOf("") }
     var mostrarDialogoNuevoPasajero by rememberSaveable { mutableStateOf(false) }
+    var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var fechaSeleccionada by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
     var horaSeleccionada by remember {
@@ -98,6 +105,12 @@ fun SolicitanteScreen(
         viajeViewModel.cargarCatalogosPasajero()
     }
 
+    LaunchedEffect(viajeViewModel.mensajeEventId) {
+        if (viajeViewModel.mensajeEventId > 0L && viajeViewModel.mensaje.isNotBlank()) {
+            snackbarHostState.showSnackbar(viajeViewModel.mensaje)
+        }
+    }
+
     LaunchedEffect(viajeViewModel.comunas) {
         val ids = viajeViewModel.comunas.map { it.idComuna }
         comunaOrigenId = FormHelpers.resolverIdSeleccionado(
@@ -112,43 +125,61 @@ fun SolicitanteScreen(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-
-        Text(
-            text = "BELMONTE",
-            color = MaterialTheme.colorScheme.primary,
-            fontSize = 30.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Text(
-            text = "Solicitar un traslado",
-            color = MaterialTheme.colorScheme.onBackground,
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold
-        )
-
-        Button(
-            onClick = {
-                viajeViewModel.limpiarEstado()
-                authViewModel.cerrarSesion {
-                    navController.navigate(Routes.LOGIN) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
+    Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        containerColor = MaterialTheme.colorScheme.background
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Cerrar sesión")
-        }
+
+            Text(
+                text = "BELMONTE",
+                color = MaterialTheme.colorScheme.primary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Text(
+                text = "Solicitar un traslado",
+                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { mostrarSesiones = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Sesiones")
+                }
+
+                Button(
+                    onClick = {
+                        viajeViewModel.limpiarEstado()
+                        authViewModel.cerrarSesion {
+                            navController.navigate(Routes.LOGIN) {
+                                popUpTo(0) { inclusive = true }
+                                launchSingleTop = true
+                            }
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Cerrar sesión")
+                }
+            }
 
         Text(
             text = "Completa los datos para registrar tu solicitud de viaje.",
@@ -443,10 +474,10 @@ fun SolicitanteScreen(
             lista.forEach { t ->
                 TarjetaSolicitudSolicitante(
                     trasladoId = t.id,
-                    origen = t.origen?.direccionSegura ?: "Origen",
-                    destino = t.destino?.direccionSegura ?: "Destino",
-                    pasajeros = t.resumenPasajeros,
-                    fechaHora = t.fechaHoraViaje.orEmpty(),
+                    origen = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
+                    destino = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
+                    pasajeros = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
+                    fechaHora = FormHelpers.formatearFechaHoraLocal(t.fechaHoraViaje),
                     estado = t.estadoSeguro,
                     cargando = viajeViewModel.cargando,
                     onVerDetalle = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
@@ -491,6 +522,22 @@ fun SolicitanteScreen(
                 }
             }
         }
+        }
+    }
+
+    if (mostrarSesiones) {
+        SesionesActivasDialog(
+            authViewModel = authViewModel,
+            onDismiss = { mostrarSesiones = false },
+            onSesionActualRevocada = {
+                mostrarSesiones = false
+                viajeViewModel.limpiarEstado()
+                navController.navigate(Routes.LOGIN) {
+                    popUpTo(0) { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        )
     }
 
     if (mostrarDialogoNuevoPasajero) {

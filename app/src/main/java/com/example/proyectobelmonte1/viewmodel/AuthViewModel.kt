@@ -1,11 +1,15 @@
 package com.example.proyectobelmonte1.viewmodel
 
 import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.AuthRepository
-import com.example.proyectobelmonte1.data.local.AppDatabase
+import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.data.remote.dto.ResumenSesionDto
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.data.session.UserSession
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +21,6 @@ import kotlinx.coroutines.launch
 class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private val sessionManager = SessionManager.getInstance(application)
-    private val sesionDao = AppDatabase.getDatabase(application).sesionDao()
     private val authRepository: AuthRepository? = try {
         AuthRepository(RetrofitClient.apiService, sessionManager)
     } catch (_: Exception) {
@@ -35,6 +38,18 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _userName = MutableStateFlow("")
     val userName: StateFlow<String> = _userName.asStateFlow()
+
+    var sesionesActivas by mutableStateOf<List<ResumenSesionDto>>(emptyList())
+        private set
+
+    var sesionActualId by mutableStateOf<String?>(null)
+        private set
+
+    var cargandoSesiones by mutableStateOf(false)
+        private set
+
+    var mensajeSesiones by mutableStateOf("")
+        private set
 
     init {
         viewModelScope.launch {
@@ -56,6 +71,130 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         _userEmail.value = ""
         _userRole.value = ""
         _userName.value = ""
+        sesionesActivas = emptyList()
+        sesionActualId = null
+        cargandoSesiones = false
+        mensajeSesiones = ""
+    }
+
+    fun limpiarMensajeSesiones() {
+        mensajeSesiones = ""
+    }
+
+    fun cargarSesionesActivas() {
+        val repo = authRepository ?: return
+        viewModelScope.launch {
+            cargandoSesiones = true
+            when (val res = repo.obtenerSesionesPropias()) {
+                is Resultado.Exito -> {
+                    sesionActualId = res.datos.sesionActualId ?: sessionManager.getCurrentSession()?.sesionId
+                    sesionesActivas = res.datos.sesiones ?: emptyList()
+                }
+                is Resultado.ErrorRed -> mensajeSesiones = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensajeSesiones = res.mensaje
+                is Resultado.OperacionPendiente -> mensajeSesiones = res.mensaje
+                is Resultado.ResultadoIncierto -> mensajeSesiones = res.mensaje
+            }
+            cargandoSesiones = false
+        }
+    }
+
+    fun renovarSesionActual() {
+        val repo = authRepository ?: return
+        viewModelScope.launch {
+            cargandoSesiones = true
+            when (val res = repo.renovarSesion()) {
+                is Resultado.Exito -> {
+                    mensajeSesiones = "Sesión renovada correctamente."
+                    sesionActualId = res.datos.sesionId
+                    cargarSesionesActivas()
+                }
+                is Resultado.ErrorRed -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (!res.sesionExpirada) mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.OperacionPendiente -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ResultadoIncierto -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+            }
+        }
+    }
+
+    fun revocarOtrasSesiones() {
+        val repo = authRepository ?: return
+        viewModelScope.launch {
+            cargandoSesiones = true
+            when (val res = repo.revocarOtrasSesiones()) {
+                is Resultado.Exito -> {
+                    mensajeSesiones = "Se revocaron ${res.datos.sesionesRevocadas} sesiones."
+                    cargarSesionesActivas()
+                }
+                is Resultado.ErrorRed -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (!res.sesionExpirada) mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.OperacionPendiente -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ResultadoIncierto -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+            }
+        }
+    }
+
+    fun revocarSesionPropia(
+        sesionId: String,
+        onSesionActualRevocada: () -> Unit = {}
+    ) {
+        val repo = authRepository ?: return
+        val esActual = sesionId == sesionActualId || sesionId == sessionManager.getCurrentSession()?.sesionId
+        viewModelScope.launch {
+            cargandoSesiones = true
+            when (val res = repo.revocarSesionPropia(sesionId)) {
+                is Resultado.Exito -> {
+                    if (esActual) {
+                        sessionManager.cerrarSesion()
+                        limpiarSesionLocal()
+                        onSesionActualRevocada()
+                    } else {
+                        mensajeSesiones = "Sesión revocada correctamente."
+                        cargarSesionesActivas()
+                    }
+                }
+                is Resultado.ErrorRed -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (!res.sesionExpirada) mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.OperacionPendiente -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+                is Resultado.ResultadoIncierto -> {
+                    mensajeSesiones = res.mensaje
+                    cargandoSesiones = false
+                }
+            }
+        }
     }
 
     fun cerrarSesion(onCerrada: () -> Unit = {}) {
@@ -67,10 +206,6 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                     sessionManager.cerrarSesion()
                 }
             } finally {
-                try {
-                    sesionDao.cerrarSesion()
-                } catch (_: Exception) {
-                }
                 limpiarSesionLocal()
                 onCerrada()
             }

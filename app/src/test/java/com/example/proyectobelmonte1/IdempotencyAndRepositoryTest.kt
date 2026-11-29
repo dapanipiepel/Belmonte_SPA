@@ -1,5 +1,6 @@
 package com.example.proyectobelmonte1
 
+import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
@@ -41,6 +42,8 @@ import com.example.proyectobelmonte1.data.remote.dto.UbicacionResponseDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.session.SessionPersistence
+import com.example.proyectobelmonte1.data.session.UserSession
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import com.google.gson.Gson
@@ -257,6 +260,128 @@ class IdempotencyAndRepositoryTest {
         assertEquals(listOf("clave-pas-1"), clavesEnviadas)
     }
 
+    @Test
+    fun viajeRepositoryAislaCachePorOwnerUserIdYLimpiaTodoAlCerrarSesion() = runBlocking {
+        val dao = FakeViajeDao()
+        var usuarioActual = 7L
+
+        val apiUsuario7 = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoEjemplo(10L), trasladoEjemplo(11L)))
+        }
+        val apiUsuario8 = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoEjemplo(10L)))
+        }
+
+        val repo7 = ViajeRepository(dao, apiUsuario7, ownerUserIdProvider = { usuarioActual })
+        assertTrue(repo7.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertEquals(listOf(10L, 11L), repo7.obtenerViajesLocales().map { it.id }.sorted())
+
+        usuarioActual = 8L
+        val repo8 = ViajeRepository(dao, apiUsuario8, ownerUserIdProvider = { usuarioActual })
+        // Antes de sincronizar, usuario 8 NO debe ver los viajes del usuario 7
+        assertTrue(repo8.obtenerViajesLocales().isEmpty())
+
+        assertTrue(repo8.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertEquals(listOf(10L), repo8.obtenerViajesLocales(8L).map { it.id })
+        assertEquals(listOf(10L, 11L), repo7.obtenerViajesLocales(7L).map { it.id }.sorted())
+
+        repo8.limpiarCacheLocal()
+        assertTrue(repo7.obtenerViajesLocales(7L).isEmpty())
+        assertTrue(repo8.obtenerViajesLocales(8L).isEmpty())
+    }
+
+    @Test
+    fun authRepositoryRenuevaRevocaSesionesYFlujosDeCuenta() = runBlocking {
+        val persistence = FakeSessionPersistence()
+        var renovarDevuelve401 = false
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun renovarSesion(): Response<AuthResponse> {
+                return if (renovarDevuelve401) {
+                    Response.error(401, """{"error":"Sesion revocada"}""".toResponseBody("application/json".toMediaType()))
+                } else {
+                    Response.success(
+                        AuthResponse(
+                            accessToken = "tok-renovado",
+                            tokenType = "Bearer",
+                            expiresIn = 43200L,
+                            usuario = UsuarioAuthDto(6L, 6L, "Admin", "admin@belmonte.cl", "ADMINISTRADOR", 1)
+                        )
+                    )
+                }
+            }
+
+            override suspend fun revocarOtrasSesiones(): Response<RevocarOtrasSesionesResponse> =
+                Response.success(RevocarOtrasSesionesResponse("ses-actual", 2))
+
+            override suspend fun revocarSesionPropia(sesionId: String): Response<RevocarSesionResponse> =
+                Response.success(RevocarSesionResponse(sesionId, true))
+
+            override suspend fun activarCuenta(request: ActivarCuentaRequest): Response<MensajeResponse> =
+                Response.success(MensajeResponse("Cuenta activada"))
+
+            override suspend fun solicitarRecuperacion(request: SolicitarRecuperacionRequest): Response<MensajeResponse> =
+                Response.success(202, MensajeResponse("Solicitud recibida"))
+
+            override suspend fun cambiarPasswordRecuperacion(request: CambiarPasswordRecuperacionRequest): Response<MensajeResponse> =
+                Response.success(MensajeResponse("Contrasena actualizada"))
+        }
+
+        val repo = AuthRepository(api, persistence)
+
+        val renovada = repo.renovarSesion()
+        assertTrue(renovada is Resultado.Exito)
+        assertEquals("tok-renovado", persistence.actual?.accessToken)
+
+        val revOtras = repo.revocarOtrasSesiones()
+        assertTrue(revOtras is Resultado.Exito)
+        assertEquals(2, (revOtras as Resultado.Exito).datos.sesionesRevocadas)
+
+        val revUna = repo.revocarSesionPropia("ses-vieja")
+        assertTrue(revUna is Resultado.Exito)
+        assertTrue((revUna as Resultado.Exito).datos.revocada)
+
+        assertTrue(repo.activarCuenta("tok-inv", "Belmonte2026!") is Resultado.Exito)
+        assertTrue(repo.solicitarRecuperacion("admin@belmonte.cl") is Resultado.Exito)
+        assertTrue(repo.cambiarPasswordRecuperacion("tok-rec", "Belmonte2026!") is Resultado.Exito)
+
+        // Ante 401 al renovar, debe limpiar la sesión persistida
+        renovarDevuelve401 = true
+        val exp = repo.renovarSesion()
+        assertTrue(exp is Resultado.ErrorNegocio && exp.sesionExpirada)
+        assertEquals(null, persistence.actual)
+        assertTrue(persistence.cerrarCalls >= 1)
+    }
+
+    private class FakeSessionPersistence : SessionPersistence {
+        var actual: UserSession? = null
+        var cerrarCalls: Int = 0
+
+        override suspend fun guardarSesionAuth(response: AuthResponse, ahoraMillis: Long): UserSession {
+            val s = UserSession(
+                accessToken = response.accessToken,
+                tokenType = response.tokenType ?: "Bearer",
+                expiresAtEpochMillis = ahoraMillis + response.expiresIn * 1_000L,
+                sesionId = "ses-test",
+                idUsuario = response.usuario.idUsuario,
+                idPersona = response.usuario.idPersona,
+                nombreCompleto = response.usuario.nombreCompleto.orEmpty(),
+                email = response.usuario.email.orEmpty(),
+                rol = response.usuario.rol.orEmpty(),
+                activo = response.usuario.activo
+            )
+            actual = s
+            return s
+        }
+
+        override suspend fun cerrarSesion() {
+            actual = null
+            cerrarCalls++
+        }
+    }
+
     private fun crearTrasladoRequestEjemplo() = CrearTrasladoRequest(
         origen = UbicacionRequestDto(15L, "Av. Providencia 1234"),
         destino = UbicacionRequestDto(22L, "Aeropuerto"),
@@ -281,15 +406,32 @@ class IdempotencyAndRepositoryTest {
     )
 
     private class FakeViajeDao : ViajeDao {
-        private val items = mutableMapOf<Long, Viaje>()
-        override suspend fun insertarViaje(viaje: Viaje): Long { items[viaje.id] = viaje; return viaje.id }
-        override suspend fun insertarViajes(viajes: List<Viaje>) { viajes.forEach { items[it.id] = it } }
-        override suspend fun obtenerViajes(): List<Viaje> = items.values.toList()
-        override suspend fun obtenerViajesPorEstado(estado: EstadoViaje): List<Viaje> = items.values.filter { it.estado == estado }
-        override suspend fun obtenerViajePorId(id: Long): Viaje? = items[id]
-        override suspend fun actualizarViaje(viaje: Viaje) { items[viaje.id] = viaje }
-        override suspend fun eliminarViaje(viaje: Viaje) { items.remove(viaje.id) }
-        override suspend fun eliminarTodosViajes() { items.clear() }
+        private val items = mutableMapOf<Pair<Long, Long>, Viaje>()
+        override suspend fun insertarViaje(viaje: Viaje): Long {
+            items[viaje.ownerUserId to viaje.id] = viaje
+            return viaje.id
+        }
+        override suspend fun insertarViajes(viajes: List<Viaje>) {
+            viajes.forEach { items[it.ownerUserId to it.id] = it }
+        }
+        override suspend fun obtenerViajes(ownerUserId: Long): List<Viaje> =
+            items.values.filter { it.ownerUserId == ownerUserId }
+        override suspend fun obtenerViajesPorEstado(ownerUserId: Long, estado: EstadoViaje): List<Viaje> =
+            items.values.filter { it.ownerUserId == ownerUserId && it.estado == estado }
+        override suspend fun obtenerViajePorId(ownerUserId: Long, id: Long): Viaje? =
+            items[ownerUserId to id]
+        override suspend fun actualizarViaje(viaje: Viaje) {
+            items[viaje.ownerUserId to viaje.id] = viaje
+        }
+        override suspend fun eliminarViaje(viaje: Viaje) {
+            items.remove(viaje.ownerUserId to viaje.id)
+        }
+        override suspend fun eliminarViajesDeUsuario(ownerUserId: Long) {
+            items.keys.removeAll { it.first == ownerUserId }
+        }
+        override suspend fun eliminarTodosViajes() {
+            items.clear()
+        }
     }
 
     private open class BaseFakeApiService : ApiService {

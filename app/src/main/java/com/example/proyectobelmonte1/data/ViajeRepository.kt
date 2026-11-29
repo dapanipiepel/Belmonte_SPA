@@ -21,19 +21,40 @@ class ViajeRepository(
     private val viajeDao: ViajeDao,
     private val apiService: ApiService? = null,
     private val keyStore: IdempotencyKeyStore = IdempotencyKeyStore(),
-    private val gson: Gson = Gson()
+    private val gson: Gson = Gson(),
+    private val ownerUserIdProvider: () -> Long = { 0L }
 ) {
 
-    // --- MÉTODOS LOCALES ROOM (CACHÉ DE LECTURA) ---
+    // --- MÉTODOS LOCALES ROOM (CACHÉ DE LECTURA AISLADA POR USUARIO) ---
 
-    suspend fun obtenerViajesLocales(): List<Viaje> = viajeDao.obtenerViajes()
+    suspend fun obtenerViajesLocales(ownerUserId: Long = ownerUserIdProvider()): List<Viaje> {
+        if (ownerUserId <= 0L) return emptyList()
+        return viajeDao.obtenerViajes(ownerUserId)
+    }
 
-    suspend fun obtenerViajesLocalesPorEstado(estado: EstadoViaje): List<Viaje> =
-        viajeDao.obtenerViajesPorEstado(estado)
+    suspend fun obtenerViajesLocalesPorEstado(
+        estado: EstadoViaje,
+        ownerUserId: Long = ownerUserIdProvider()
+    ): List<Viaje> {
+        if (ownerUserId <= 0L) return emptyList()
+        return viajeDao.obtenerViajesPorEstado(ownerUserId, estado)
+    }
 
-    suspend fun obtenerViajeLocalPorId(id: Long): Viaje? = viajeDao.obtenerViajePorId(id)
+    suspend fun obtenerViajeLocalPorId(
+        id: Long,
+        ownerUserId: Long = ownerUserIdProvider()
+    ): Viaje? {
+        if (ownerUserId <= 0L) return null
+        return viajeDao.obtenerViajePorId(ownerUserId, id)
+    }
 
-    suspend fun guardarViajeLocal(viaje: Viaje): Long = viajeDao.insertarViaje(viaje)
+    suspend fun guardarViajeLocal(
+        viaje: Viaje,
+        ownerUserId: Long = ownerUserIdProvider()
+    ): Long {
+        val targetOwner = if (viaje.ownerUserId > 0L) viaje.ownerUserId else ownerUserId
+        return viajeDao.insertarViaje(viaje.copy(ownerUserId = targetOwner))
+    }
 
     suspend fun limpiarCacheLocal() {
         viajeDao.eliminarTodosViajes()
@@ -42,19 +63,23 @@ class ViajeRepository(
 
     // --- CONSULTAS REMOTAS ---
 
-    suspend fun obtenerTrasladosRemotos(): Resultado<List<TrasladoResponse>> {
+    suspend fun obtenerTrasladosRemotos(
+        ownerUserId: Long = ownerUserIdProvider()
+    ): Resultado<List<TrasladoResponse>> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
         return try {
             val response = api.obtenerTraslados()
             if (response.isSuccessful) {
                 val lista = response.body() ?: emptyList()
-                viajeDao.sincronizarViajes(lista.map { it.aViaje() })
+                if (ownerUserId > 0L) {
+                    viajeDao.sincronizarViajes(ownerUserId, lista.map { it.aViaje(ownerUserId) })
+                }
                 Resultado.Exito(lista)
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
         } catch (_: IOException) {
-            val locales = viajeDao.obtenerViajes()
+            val locales = if (ownerUserId > 0L) viajeDao.obtenerViajes(ownerUserId) else emptyList()
             if (locales.isNotEmpty()) {
                 Resultado.ErrorRed("Sin conexión. Mostrando datos offline en caché.")
             } else {
@@ -81,13 +106,18 @@ class ViajeRepository(
         }
     }
 
-    suspend fun obtenerTrasladoPorId(trasladoId: Long): Resultado<TrasladoResponse> {
+    suspend fun obtenerTrasladoPorId(
+        trasladoId: Long,
+        ownerUserId: Long = ownerUserIdProvider()
+    ): Resultado<TrasladoResponse> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
         return try {
             val response = api.obtenerTrasladoPorId(trasladoId)
             if (response.isSuccessful && response.body() != null) {
                 val traslado = response.body()!!
-                viajeDao.insertarViaje(traslado.aViaje())
+                if (ownerUserId > 0L) {
+                    viajeDao.insertarViaje(traslado.aViaje(ownerUserId))
+                }
                 Resultado.Exito(traslado)
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
@@ -195,17 +225,20 @@ class ViajeRepository(
     ): Resultado<TrasladoResponse> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible. Conexión requerida.")
         val clave = explicitKey ?: keyStore.getOrCreate(intentKey)
+        val ownerUserId = ownerUserIdProvider()
         return try {
             val response = call(api, clave)
             when {
                 response.isSuccessful && response.body() != null -> {
                     val traslado = response.body()!!
-                    viajeDao.insertarViaje(traslado.aViaje())
+                    if (ownerUserId > 0L) {
+                        viajeDao.insertarViaje(traslado.aViaje(ownerUserId))
+                    }
                     keyStore.clear(intentKey)
                     Resultado.Exito(traslado)
                 }
                 response.code() == 503 -> {
-                    consultarOperacion(api, tipoOperacion, clave, intentKey)
+                    consultarOperacion(api, tipoOperacion, clave, intentKey, ownerUserId)
                 }
                 else -> {
                     keyStore.clear(intentKey)
@@ -213,7 +246,7 @@ class ViajeRepository(
                 }
             }
         } catch (_: IOException) {
-            consultarOperacion(api, tipoOperacion, clave, intentKey)
+            consultarOperacion(api, tipoOperacion, clave, intentKey, ownerUserId)
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
@@ -223,7 +256,8 @@ class ViajeRepository(
         api: ApiService,
         tipo: String,
         clave: String,
-        intentKey: String
+        intentKey: String,
+        ownerUserId: Long
     ): Resultado<TrasladoResponse> {
         return try {
             val response = api.consultarOperacionTraslado(tipo, clave)
@@ -244,7 +278,9 @@ class ViajeRepository(
                     keyStore.clear(intentKey)
                     if (code in 200..299 && op.resultado != null && !op.resultado.isJsonNull) {
                         val traslado = gson.fromJson(op.resultado, TrasladoResponse::class.java)
-                        viajeDao.insertarViaje(traslado.aViaje())
+                        if (ownerUserId > 0L) {
+                            viajeDao.insertarViaje(traslado.aViaje(ownerUserId))
+                        }
                         Resultado.Exito(traslado)
                     } else {
                         Resultado.ErrorNegocio(code, ApiErrorParser.parseJsonElement(code, op.resultado))
@@ -273,7 +309,7 @@ class ViajeRepository(
     }
 }
 
-fun TrasladoResponse.aViaje(): Viaje {
+fun TrasladoResponse.aViaje(ownerUserId: Long = 0L): Viaje {
     val fechaHoraRaw = fechaHoraViaje.orEmpty()
     val fechaHoraPartes = fechaHoraRaw.split("T", " ")
     val fechaStr = fechaHoraPartes.getOrNull(0) ?: fechaHoraRaw
@@ -286,6 +322,7 @@ fun TrasladoResponse.aViaje(): Viaje {
 
     return Viaje(
         id = id,
+        ownerUserId = ownerUserId,
         pasajero = resumenPasajeros,
         fecha = fechaStr,
         hora = horaStr,

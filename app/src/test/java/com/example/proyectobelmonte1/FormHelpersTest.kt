@@ -3,8 +3,10 @@ package com.example.proyectobelmonte1
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.session.UserSession
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -109,5 +111,42 @@ class FormHelpersTest {
             ModeloVehiculoDto(2L, 20L, "Vito")
         )
         assertEquals(listOf(1L), FormHelpers.filtrarModelosPorMarca(modelos, 10L).map { it.id })
+    }
+
+    @Test
+    fun formateaFechaHoraLocalDesdeUtcYOffset() {
+        val cl = ZoneOffset.ofHours(-3)
+        assertEquals("29/11/2026 06:08", FormHelpers.formatearFechaHoraLocal("2026-11-29T09:08:40Z", cl))
+        assertEquals("29/11/2026 14:30", FormHelpers.formatearFechaHoraLocal("2026-11-29T14:30:00-03:00", cl))
+        assertEquals("texto-no-iso", FormHelpers.formatearFechaHoraLocal("texto-no-iso", cl))
+        assertEquals("", FormHelpers.formatearFechaHoraLocal("  ", cl))
+    }
+
+    @Test
+    fun userSessionEvaluaExpiracionYNecesidadDeRenovacion() {
+        val ahora = 1_800_000_000_000L
+        val cuatroHoras = 4L * 60L * 60L * 1_000L
+        val unaHora = 60L * 60L * 1_000L
+
+        val vigente = UserSession(
+            accessToken = "tok",
+            expiresAtEpochMillis = ahora + cuatroHoras,
+            idUsuario = 6L,
+            idPersona = 6L,
+            nombreCompleto = "Admin",
+            email = "admin@belmonte.cl",
+            rol = "ADMINISTRADOR",
+            activo = 1
+        )
+        assertFalse(vigente.estaExpirada(ahora))
+        assertFalse(vigente.necesitaRenovacion(ahora))
+
+        val proxima = vigente.copy(expiresAtEpochMillis = ahora + unaHora)
+        assertFalse(proxima.estaExpirada(ahora))
+        assertTrue(proxima.necesitaRenovacion(ahora))
+
+        val expirada = vigente.copy(expiresAtEpochMillis = ahora - 1_000L)
+        assertTrue(expirada.estaExpirada(ahora))
+        assertTrue(expirada.necesitaRenovacion(ahora))
     }
 }

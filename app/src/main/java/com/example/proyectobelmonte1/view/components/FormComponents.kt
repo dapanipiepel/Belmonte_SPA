@@ -47,12 +47,35 @@ object FormHelpers {
 
     private val fechaDisplayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
     private val horaDisplayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+    private val fechaHoraDisplayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
 
     fun formatearFechaDisplay(fecha: LocalDate?): String =
         fecha?.format(fechaDisplayFormatter) ?: "Seleccionar fecha"
 
     fun formatearHoraDisplay(hora: LocalTime?): String =
         hora?.format(horaDisplayFormatter) ?: "Seleccionar hora"
+
+    /**
+     * Formatea una fecha ISO-8601 (UTC Z, offset ±HH:MM o local) a zona horaria local legible (dd/MM/yyyy HH:mm).
+     */
+    fun formatearFechaHoraLocal(
+        iso: String?,
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val raw = iso?.trim().orEmpty()
+        if (raw.isBlank()) return ""
+        return try {
+            OffsetDateTime.parse(raw)
+                .atZoneSameInstant(zoneId)
+                .format(fechaHoraDisplayFormatter)
+        } catch (_: Exception) {
+            try {
+                LocalDateTime.parse(raw).format(fechaHoraDisplayFormatter)
+            } catch (_: Exception) {
+                raw
+            }
+        }
+    }
 
     /**
      * Convierte LocalDate a millis UTC (formato que espera Material3 DatePicker

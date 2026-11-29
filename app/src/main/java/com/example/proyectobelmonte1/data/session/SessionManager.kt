@@ -49,8 +49,28 @@ data class UserSession(
         return expiresAtEpochMillis <= ahoraMillis
     }
 
+    fun necesitaRenovacion(
+        ahoraMillis: Long = System.currentTimeMillis(),
+        margenMillis: Long = DEFAULT_MARGEN_RENOVACION_MILLIS
+    ): Boolean {
+        return estaExpirada(ahoraMillis) || (expiresAtEpochMillis - ahoraMillis) <= margenMillis
+    }
+
     val esActiva: Boolean
         get() = activo == 1 && accessToken.isNotBlank() && !estaExpirada()
+
+    companion object {
+        const val DEFAULT_MARGEN_RENOVACION_MILLIS: Long = 2L * 60L * 60L * 1_000L // 2 horas
+    }
+}
+
+interface SessionPersistence {
+    suspend fun guardarSesionAuth(
+        response: AuthResponse,
+        ahoraMillis: Long = System.currentTimeMillis()
+    ): UserSession
+
+    suspend fun cerrarSesion()
 }
 
 /**
@@ -61,7 +81,7 @@ class SessionManager internal constructor(
     private val appContext: Context,
     private val cipher: SessionCipher = KeystoreSessionCipher(),
     private val gson: Gson = Gson()
-) : TokenProvider {
+) : TokenProvider, SessionPersistence {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val hydrated = CompletableDeferred<Unit>()
@@ -179,9 +199,9 @@ class SessionManager internal constructor(
     val userEmailFlow: Flow<String?> = sessionState.map { it?.email }
     val userRoleFlow: Flow<String?> = sessionState.map { it?.rol }
 
-    suspend fun guardarSesionAuth(
+    override suspend fun guardarSesionAuth(
         response: AuthResponse,
-        ahoraMillis: Long = System.currentTimeMillis()
+        ahoraMillis: Long
     ): UserSession {
         val usuario = response.usuario
         val expiresAtMillis = ahoraMillis + (response.expiresIn.coerceAtLeast(0L) * 1_000L)
@@ -215,7 +235,7 @@ class SessionManager internal constructor(
         }
     }
 
-    suspend fun cerrarSesion() {
+    override suspend fun cerrarSesion() {
         cachedSession = null
         _sessionState.value = null
         appContext.dataStore.edit { preferences ->

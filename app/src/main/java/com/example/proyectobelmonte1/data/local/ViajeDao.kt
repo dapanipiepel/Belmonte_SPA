@@ -19,16 +19,17 @@ interface ViajeDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertarViajes(viajes: List<Viaje>)
 
-    @Query("SELECT * FROM viajes ORDER BY id DESC")
-    suspend fun obtenerViajes(): List<Viaje>
+    @Query("SELECT * FROM viajes WHERE ownerUserId = :ownerUserId ORDER BY id DESC")
+    suspend fun obtenerViajes(ownerUserId: Long): List<Viaje>
 
-    @Query("SELECT * FROM viajes WHERE estado = :estado ORDER BY id DESC")
+    @Query("SELECT * FROM viajes WHERE ownerUserId = :ownerUserId AND estado = :estado ORDER BY id DESC")
     suspend fun obtenerViajesPorEstado(
+        ownerUserId: Long,
         estado: EstadoViaje
     ): List<Viaje>
 
-    @Query("SELECT * FROM viajes WHERE id = :id LIMIT 1")
-    suspend fun obtenerViajePorId(id: Long): Viaje?
+    @Query("SELECT * FROM viajes WHERE ownerUserId = :ownerUserId AND id = :id LIMIT 1")
+    suspend fun obtenerViajePorId(ownerUserId: Long, id: Long): Viaje?
 
     @Update
     suspend fun actualizarViaje(viaje: Viaje)
@@ -36,12 +37,15 @@ interface ViajeDao {
     @Delete
     suspend fun eliminarViaje(viaje: Viaje)
 
+    @Query("DELETE FROM viajes WHERE ownerUserId = :ownerUserId")
+    suspend fun eliminarViajesDeUsuario(ownerUserId: Long)
+
     @Query("DELETE FROM viajes")
     suspend fun eliminarTodosViajes()
 
     @Transaction
-    suspend fun sincronizarViajes(viajes: List<Viaje>) {
-        eliminarTodosViajes()
+    suspend fun sincronizarViajes(ownerUserId: Long, viajes: List<Viaje>) {
+        eliminarViajesDeUsuario(ownerUserId)
         insertarViajes(viajes)
     }
 }

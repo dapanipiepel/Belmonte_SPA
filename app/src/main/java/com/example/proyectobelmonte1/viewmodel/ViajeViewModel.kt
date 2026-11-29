@@ -2,6 +2,7 @@ package com.example.proyectobelmonte1.viewmodel
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -86,6 +87,8 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     var pasajerosEncontrados by mutableStateOf<List<PasajeroDto>>(emptyList())
         private set
 
+    private var pasajerosConocidos by mutableStateOf<Map<Long, String>>(emptyMap())
+
     var historial by mutableStateOf<List<HistorialTrasladoDto>>(emptyList())
         private set
 
@@ -95,6 +98,9 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     var mensaje by mutableStateOf("")
         private set
 
+    var mensajeEventId by mutableLongStateOf(0L)
+        private set
+
     init {
         val viajeDao = AppDatabase.getDatabase(application).viajeDao()
         val apiService = try {
@@ -102,10 +108,36 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
             null
         }
-        viajeRepository = ViajeRepository(viajeDao, apiService)
+        viajeRepository = ViajeRepository(
+            viajeDao = viajeDao,
+            apiService = apiService,
+            ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
+        )
         vehiculoRepository = apiService?.let { VehiculoRepository(it) }
         catalogoRepository = apiService?.let { CatalogoRepository(it) }
-        // No disparar cargarDatos() en init: esperar a que exista sesión autenticada.
+    }
+
+    private fun publicarMensaje(texto: String) {
+        mensaje = texto
+        if (texto.isNotBlank()) {
+            mensajeEventId += 1L
+        }
+    }
+
+    fun limpiarMensaje() {
+        mensaje = ""
+    }
+
+    private fun registrarPasajerosConocidos(lista: List<PasajeroDto>) {
+        if (lista.isEmpty()) return
+        val mapa = pasajerosConocidos.toMutableMap()
+        lista.forEach { p ->
+            val nombre = p.nombreCompleto?.trim()
+            if (!nombre.isNullOrBlank()) {
+                mapa[p.idPasajero] = nombre
+            }
+        }
+        pasajerosConocidos = mapa
     }
 
     fun limpiarEstado() {
@@ -122,6 +154,7 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         modelosVehiculo = emptyList()
         conductoresActivos = emptyList()
         pasajerosEncontrados = emptyList()
+        pasajerosConocidos = emptyMap()
         historial = emptyList()
         cargando = false
         mensaje = ""
@@ -139,26 +172,27 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             if (session == null || !session.esActiva) {
                 return@launch
             }
+            val ownerId = session.idUsuario
 
             cargando = true
-            viajesLocales = viajeRepository.obtenerViajesLocales()
+            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
 
-            when (val res = viajeRepository.obtenerTrasladosRemotos()) {
+            when (val res = viajeRepository.obtenerTrasladosRemotos(ownerId)) {
                 is Resultado.Exito -> {
                     traslados = res.datos
-                    viajesLocales = viajeRepository.obtenerViajesLocales()
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                 }
                 is Resultado.ErrorRed -> {
-                    mensaje = res.mensaje
-                    viajesLocales = viajeRepository.obtenerViajesLocales()
+                    publicarMensaje(res.mensaje)
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                 }
                 is Resultado.ErrorNegocio -> {
                     if (!res.sesionExpirada) {
-                        mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                        publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
                     }
                 }
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
 
             cargarVehiculos(soloActivos = !incluirFlotaInactiva)
@@ -174,10 +208,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             vehiculoRepository?.let { repo ->
                 when (val res = repo.obtenerVehiculos(soloActivos)) {
                     is Resultado.Exito -> vehiculos = res.datos
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -188,10 +222,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             catalogoRepository?.let { repo ->
                 when (val res = repo.obtenerComunas()) {
                     is Resultado.Exito -> comunas = res.datos
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -202,10 +236,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             catalogoRepository?.let { repo ->
                 when (val res = repo.obtenerEmpresas(soloActivas = soloActivas)) {
                     is Resultado.Exito -> empresas = res.datos
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -216,24 +250,24 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             val repo = catalogoRepository ?: return@launch
             when (val res = repo.obtenerPaises()) {
                 is Resultado.Exito -> paises = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             when (val res = repo.obtenerTiposDocumento()) {
                 is Resultado.Exito -> tiposDocumento = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             when (val res = repo.obtenerEmpresas(soloActivas = true)) {
                 is Resultado.Exito -> empresas = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
         }
     }
@@ -243,24 +277,24 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             val repo = vehiculoRepository ?: return@launch
             when (val res = repo.obtenerTipos()) {
                 is Resultado.Exito -> tiposVehiculo = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             when (val res = repo.obtenerMarcas()) {
                 is Resultado.Exito -> marcasVehiculo = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             when (val res = repo.obtenerModelos()) {
                 is Resultado.Exito -> modelosVehiculo = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
         }
     }
@@ -290,26 +324,27 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = repo.crearPasajero(req)) {
                 is Resultado.Exito -> {
-                    mensaje = "Pasajero creado: ${res.datos.nombreCompleto ?: "#${res.datos.idPasajero}"}"
+                    registrarPasajerosConocidos(listOf(res.datos))
+                    publicarMensaje("Pasajero creado: ${res.datos.nombreCompleto ?: "#${res.datos.idPasajero}"}")
                     onSuccess(res.datos)
                 }
                 is Resultado.ErrorRed -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
                 is Resultado.ErrorNegocio -> {
                     if (!res.sesionExpirada) {
                         val err = "Error (${res.codigo}): ${res.mensaje}"
-                        mensaje = err
+                        publicarMensaje(err)
                         onError(err)
                     }
                 }
                 is Resultado.OperacionPendiente -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
                 is Resultado.ResultadoIncierto -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
             }
@@ -322,10 +357,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             catalogoRepository?.let { repo ->
                 when (val res = repo.obtenerConductoresActivos()) {
                     is Resultado.Exito -> conductoresActivos = res.datos
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -339,11 +374,15 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             catalogoRepository?.let { repo ->
                 when (val res = repo.buscarPasajeros(campo = campo, texto = texto)) {
-                    is Resultado.Exito -> pasajerosEncontrados = res.datos.pasajeros ?: emptyList()
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.Exito -> {
+                        val encontrados = res.datos.pasajeros ?: emptyList()
+                        pasajerosEncontrados = encontrados
+                        registrarPasajerosConocidos(encontrados)
+                    }
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -351,20 +390,28 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cargarDetalle(trasladoId: Long) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
             cargando = true
-            when (val res = viajeRepository.obtenerTrasladoPorId(trasladoId)) {
+            if (comunas.isEmpty()) {
+                cargarComunas()
+            }
+            if (vehiculos.isEmpty()) {
+                cargarVehiculos(soloActivos = session?.rol.equals("ADMINISTRADOR", ignoreCase = true).not())
+            }
+            when (val res = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)) {
                 is Resultado.Exito -> trasladoDetalle = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             when (val hist = viajeRepository.obtenerHistorial(trasladoId)) {
                 is Resultado.Exito -> historial = hist.datos
-                is Resultado.ErrorRed -> mensaje = hist.mensaje
-                is Resultado.ErrorNegocio -> if (!hist.sesionExpirada) mensaje = hist.mensaje
-                is Resultado.OperacionPendiente -> mensaje = hist.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = hist.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(hist.mensaje)
+                is Resultado.ErrorNegocio -> if (!hist.sesionExpirada) publicarMensaje(hist.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(hist.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(hist.mensaje)
             }
             cargando = false
         }
@@ -375,10 +422,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             cargando = true
             when (val res = viajeRepository.obtenerHistorial(trasladoId)) {
                 is Resultado.Exito -> historial = res.datos
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -421,14 +468,14 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = viajeRepository.crearTraslado(req)) {
                 is Resultado.Exito -> {
-                    mensaje = "Traslado creado exitosamente (#${res.datos.id})"
+                    publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
                     cargarDatos()
                     onSuccess()
                 }
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -445,14 +492,14 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             cargando = true
             when (val res = viajeRepository.asignarTraslado(trasladoId, conductorId, vehiculoId, motivo)) {
                 is Resultado.Exito -> {
-                    mensaje = "Traslado asignado correctamente"
+                    publicarMensaje("Traslado asignado correctamente")
                     cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
                     onSuccess()
                 }
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -480,14 +527,14 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = viajeRepository.editarRuta(trasladoId, req)) {
                 is Resultado.Exito -> {
-                    mensaje = "Ruta editada correctamente"
+                    publicarMensaje("Ruta editada correctamente")
                     cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
                     onSuccess()
                 }
-                is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -503,16 +550,16 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             cargando = true
             when (val res = viajeRepository.cambiarEstado(trasladoId, nuevoEstado.name, motivo)) {
                 is Resultado.Exito -> {
-                    mensaje = "Estado actualizado a ${nuevoEstado.name}"
+                    publicarMensaje("Estado actualizado a ${nuevoEstado.name}")
                     cargarDatos()
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> {
-                    mensaje = "Se requiere conexión a internet para cambiar el estado: ${res.mensaje}"
+                    publicarMensaje("Se requiere conexión a internet para cambiar el estado: ${res.mensaje}")
                 }
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -529,17 +576,17 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             cargando = true
             when (val res = viajeRepository.cancelarTraslado(trasladoId, motivo)) {
                 is Resultado.Exito -> {
-                    mensaje = "Traslado cancelado"
+                    publicarMensaje("Traslado cancelado")
                     cargarDatos(
                         incluirFlotaInactiva = incluirFlotaInactiva,
                         cargarConductores = cargarConductores
                     )
                     onSuccess()
                 }
-                is Resultado.ErrorRed -> mensaje = "Se requiere conexión a internet para cancelar el traslado."
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                is Resultado.ErrorRed -> publicarMensaje("Se requiere conexión a internet para cancelar el traslado.")
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
             cargando = false
         }
@@ -553,13 +600,13 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             vehiculoRepository?.let { repo ->
                 when (val res = repo.cambiarEstadoVehiculo(vehiculoId, activo)) {
                     is Resultado.Exito -> {
-                        mensaje = "Vehículo ${if (activo) "activado" else "desactivado"}"
+                        publicarMensaje("Vehículo ${if (activo) "activado" else "desactivado"}")
                         cargarVehiculos(soloActivos = false)
                     }
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
                 }
             }
         }
@@ -590,27 +637,27 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = repo.crearVehiculo(req)) {
                 is Resultado.Exito -> {
-                    mensaje = "Vehículo creado con éxito (${res.datos.patente.orEmpty()})"
+                    publicarMensaje("Vehículo creado con éxito (${res.datos.patente.orEmpty()})")
                     cargarVehiculos(soloActivos = false)
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
                 is Resultado.ErrorNegocio -> {
                     if (!res.sesionExpirada) {
                         val err = "Error (${res.codigo}): ${res.mensaje}"
-                        mensaje = err
+                        publicarMensaje(err)
                         onError(err)
                     }
                 }
                 is Resultado.OperacionPendiente -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
                 is Resultado.ResultadoIncierto -> {
-                    mensaje = res.mensaje
+                    publicarMensaje(res.mensaje)
                     onError(res.mensaje)
                 }
             }
@@ -623,10 +670,46 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         return comunas.find { it.idComuna == comunaId }?.nombreComuna
     }
 
+    fun direccionConComuna(direccion: String?, comunaId: Long?): String {
+        val dir = direccion?.trim().orEmpty().ifBlank { "Dirección sin especificar" }
+        val comuna = nombreComuna(comunaId)
+        return if (!comuna.isNullOrBlank() && !dir.contains(comuna, ignoreCase = true)) {
+            "$dir · $comuna"
+        } else {
+            dir
+        }
+    }
+
+    fun descripcionPasajeros(pasajeroIds: List<Long>?): String {
+        val ids = pasajeroIds ?: emptyList()
+        if (ids.isEmpty()) return "Sin pasajeros"
+        return ids.joinToString(", ") { id ->
+            pasajerosConocidos[id]?.let { "$it (#$id)" } ?: "Pasajero #$id"
+        }
+    }
+
     fun descripcionConductor(conductorId: Long?): String {
         if (conductorId == null) return "Sin asignar"
-        return conductoresActivos.find { it.idUsuario == conductorId }?.nombreCompleto
-            ?: "Conductor #$conductorId"
+        conductoresActivos.find { it.idUsuario == conductorId }?.nombreCompleto
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        val actual = sessionManager.getCurrentSession()
+        if (actual != null && actual.idUsuario == conductorId && actual.nombreCompleto.isNotBlank()) {
+            return actual.nombreCompleto
+        }
+        return "Conductor #$conductorId"
+    }
+
+    fun descripcionUsuario(usuarioId: Long?): String {
+        if (usuarioId == null) return "Sistema"
+        val actual = sessionManager.getCurrentSession()
+        if (actual != null && actual.idUsuario == usuarioId && actual.nombreCompleto.isNotBlank()) {
+            return "${actual.nombreCompleto} (Tú)"
+        }
+        conductoresActivos.find { it.idUsuario == usuarioId }?.nombreCompleto
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        return "Usuario #$usuarioId"
     }
 
     fun descripcionVehiculo(vehiculoId: Long?): String {
