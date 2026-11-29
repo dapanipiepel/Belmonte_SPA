@@ -16,11 +16,18 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "BASE_URL", "\"http://10.0.2.2:8080/\"")
     }
 
     buildTypes {
+        debug {
+            val debugBaseUrl = (project.findProperty("DEBUG_BASE_URL") as String?)
+                ?: "http://10.0.2.2:8080/"
+            buildConfigField("String", "BASE_URL", "\"$debugBaseUrl\"")
+        }
         release {
+            val releaseBaseUrl = (project.findProperty("RELEASE_BASE_URL") as String?)
+                ?: "https://api.belmonte.cl/"
+            buildConfigField("String", "BASE_URL", "\"$releaseBaseUrl\"")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
