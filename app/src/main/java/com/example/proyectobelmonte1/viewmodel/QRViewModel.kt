@@ -1,7 +1,6 @@
 package com.example.proyectobelmonte1.viewmodel
 
 import android.app.Application
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.compose.runtime.getValue
@@ -16,56 +15,11 @@ import com.example.proyectobelmonte1.data.local.AppDatabase
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.model.Viaje
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.qrcode.QRCodeWriter
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
-
-data class ConductorUiState(
-    val nombre: String = "",
-    val rut: String = "",
-    val patente: String = "",
-    val vehiculo: String = "",
-    val telefono: String = "",
-    val valoracion: String = "4.9 ★"
-)
-
-object ConductorRepository {
-    private val perfiles = mapOf(
-        "ana" to ConductorUiState(
-            nombre = "Ana Torres",
-            rut = "17.456.789-1",
-            patente = "EFGH-34",
-            vehiculo = "Hyundai Staria 2023",
-            telefono = "+56 9 8765 4321"
-        ),
-        "carlos.soto" to ConductorUiState(
-            nombre = "Carlos Soto",
-            rut = "15.890.123-4",
-            patente = "ABCD-12",
-            vehiculo = "Toyota Corolla",
-            telefono = "+56 9 1234 5678"
-        )
-    )
-
-    fun obtenerPerfil(identificador: String): ConductorUiState {
-        val key = identificador.lowercase()
-        return when {
-            key.contains("ana") -> perfiles["ana"]!!
-            else -> perfiles["carlos.soto"]!!
-        }
-    }
-}
-
-typealias QrViewModel = QRViewModel
 
 class QRViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -94,12 +48,6 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     private var ownerUserIdActivo: Long = 0L
-
-    private val _scannedConductor = MutableStateFlow<ConductorUiState?>(null)
-    val scannedConductor: StateFlow<ConductorUiState?> = _scannedConductor.asStateFlow()
-
-    private val _errorMessage = MutableStateFlow<String?>(null)
-    val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     init {
         val viajeDao = AppDatabase.getDatabase(application).viajeDao()
@@ -220,55 +168,5 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
-    }
-
-    fun iniciarEscaneo(context: Context) {
-        _errorMessage.value = null
-        val options = GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .enableAutoZoom()
-            .build()
-
-        val scanner = GmsBarcodeScanning.getClient(context, options)
-
-        scanner.startScan()
-            .addOnSuccessListener { barcode ->
-                val rawValue = barcode.rawValue
-                if (!rawValue.isNullOrEmpty()) {
-                    procesarCodigoQR(rawValue)
-                } else {
-                    _errorMessage.value = "No se pudo leer el contenido del código QR."
-                }
-            }
-            .addOnCanceledListener {
-                _errorMessage.value = "Escaneo cancelado por el usuario."
-            }
-            .addOnFailureListener { e ->
-                _errorMessage.value = "Error al escanear: ${e.localizedMessage}"
-            }
-    }
-
-    private fun procesarCodigoQR(data: String) {
-        try {
-            if (data.trim().startsWith("{")) {
-                val json = JSONObject(data)
-                _scannedConductor.value = ConductorUiState(
-                    nombre = json.optString("nombre", "Conductor Belmonte"),
-                    rut = json.optString("rut", "12.345.678-K"),
-                    patente = json.optString("patente", "ABCD-12"),
-                    vehiculo = json.optString("vehiculo", "Toyota Corolla"),
-                    telefono = json.optString("telefono", "+56 9 1234 5678")
-                )
-            } else {
-                _scannedConductor.value = ConductorRepository.obtenerPerfil(data.trim())
-            }
-        } catch (e: Exception) {
-            _errorMessage.value = "El código QR escaneado no tiene un formato válido."
-        }
-    }
-
-    fun limpiarEscaneo() {
-        _scannedConductor.value = null
-        _errorMessage.value = null
     }
 }

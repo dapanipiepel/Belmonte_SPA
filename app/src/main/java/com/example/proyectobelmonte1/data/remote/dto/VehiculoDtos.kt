@@ -17,8 +17,6 @@ data class VehiculoResponse(
     @SerializedName("activo") val activo: Boolean = true
 )
 
-typealias VehiculoDto = VehiculoResponse
-
 data class VehiculoRequest(
     @SerializedName("tipoId") val tipoId: Long,
     @SerializedName("modeloId") val modeloId: Long,
@@ -28,8 +26,6 @@ data class VehiculoRequest(
     @SerializedName("capacidadPasajeros") val capacidadPasajeros: Int,
     @SerializedName("activo") val activo: Boolean? = null
 )
-
-typealias CrearVehiculoRequest = VehiculoRequest
 
 data class CambiarEstadoRequest(
     @SerializedName("activo") val activo: Boolean

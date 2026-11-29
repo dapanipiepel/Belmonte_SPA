@@ -34,9 +34,6 @@ import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 
 class ViajeViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,9 +42,6 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     private val viajeRepository: ViajeRepository
     private val vehiculoRepository: VehiculoRepository?
     private val catalogoRepository: CatalogoRepository?
-
-    private val _notificaciones = MutableSharedFlow<String>()
-    val notificaciones: SharedFlow<String> = _notificaciones.asSharedFlow()
 
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
         private set

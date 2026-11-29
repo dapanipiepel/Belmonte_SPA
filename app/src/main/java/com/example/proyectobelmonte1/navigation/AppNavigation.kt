@@ -14,9 +14,7 @@ import com.example.proyectobelmonte1.view.AdministradorScreen
 import com.example.proyectobelmonte1.view.ConductorQRScreen
 import com.example.proyectobelmonte1.view.ConductorScreen
 import com.example.proyectobelmonte1.view.DetalleViajeScreen
-import com.example.proyectobelmonte1.view.HomeScreen
 import com.example.proyectobelmonte1.view.LoginScreen
-import com.example.proyectobelmonte1.view.QRScreen
 import com.example.proyectobelmonte1.view.SolicitanteScreen
 import com.example.proyectobelmonte1.view.SplashScreen
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
@@ -57,13 +55,6 @@ fun AppNavigation(
             LoginScreen(
                 navController = navController,
                 authViewModel = authViewModel
-            )
-        }
-
-        composable(route = Routes.HOME) {
-            HomeScreen(
-                navController = navController,
-                userRole = userRole
             )
         }
 
@@ -108,12 +99,6 @@ fun AppNavigation(
                 viajeViewModel = viajeViewModel,
                 navController = navController,
                 userRole = userRole,
-                onVolver = { navController.popBackStack() }
-            )
-        }
-
-        composable(route = Routes.QR_SCANNER) {
-            QRScreen(
                 onVolver = { navController.popBackStack() }
             )
         }
