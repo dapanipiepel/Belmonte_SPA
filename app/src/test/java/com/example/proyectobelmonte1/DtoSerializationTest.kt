@@ -3,9 +3,13 @@ package com.example.proyectobelmonte1
 import com.example.proyectobelmonte1.data.aViaje
 import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
+import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
@@ -153,5 +157,59 @@ class DtoSerializationTest {
         // Verifica extracción JWT con payload Base64URL sin padding
         val payload = Base64.getUrlEncoder().withoutPadding().encodeToString("""{"sessionId":"abc-999"}""".toByteArray(StandardCharsets.UTF_8))
         assertEquals("abc-999", SessionManager.extraerSessionIdDesdeJwt("hdr.$payload.sig"))
+    }
+
+    @Test
+    fun serializaYDeserializaCatalogosPasajeroYEdicionRuta() {
+        val pais = gson.fromJson("""{"idPais":6,"nombrePais":"Chile"}""", PaisDto::class.java)
+        assertEquals(6L, pais.idPais)
+        assertEquals("Chile", pais.nombrePais)
+
+        val tipoDoc = gson.fromJson(
+            """{"idTipoDocumento":6,"codigoTipo":"RUT","descripcion":"Rol Único Tributario"}""",
+            TipoDocumentoDto::class.java
+        )
+        assertEquals(6L, tipoDoc.idTipoDocumento)
+        assertEquals("RUT", tipoDoc.codigoTipo)
+
+        val crearPas = gson.toJson(
+            CrearPasajeroRequest(
+                nombreCompleto = "Juan Pérez",
+                paisDocumentoId = 6L,
+                tipoDocumentoId = 6L,
+                numeroDocumento = "14.444.444-4",
+                email = "juan@belmonte.cl",
+                telefono = "+56910000004",
+                empresaId = 1L
+            )
+        )
+        assertTrue(crearPas.contains("\"paisDocumentoId\":6"))
+        assertTrue(crearPas.contains("\"tipoDocumentoId\":6"))
+        assertTrue(crearPas.contains("\"empresaId\":1"))
+
+        val editarSinVuelo = gson.toJson(
+            EditarTrasladoRequest(
+                origen = UbicacionRequestDto(2L, "Providencia 1234"),
+                destino = UbicacionRequestDto(4L, "Aeropuerto"),
+                fechaHoraViaje = "2026-11-29T10:00:00-03:00",
+                fechaHoraTerminoEstimado = "2026-11-29T11:00:00-03:00",
+                numeroVuelo = null,
+                motivo = "Ajuste horario"
+            )
+        )
+        assertTrue(editarSinVuelo.contains("\"motivo\":\"Ajuste horario\""))
+        assertTrue(!editarSinVuelo.contains("\"numeroVuelo\""))
+
+        val editarConVuelo = gson.toJson(
+            EditarTrasladoRequest(
+                origen = UbicacionRequestDto(2L, "Providencia 1234"),
+                destino = UbicacionRequestDto(4L, "Aeropuerto"),
+                fechaHoraViaje = "2026-11-29T10:00:00-03:00",
+                fechaHoraTerminoEstimado = "2026-11-29T11:00:00-03:00",
+                numeroVuelo = "LA100",
+                motivo = null
+            )
+        )
+        assertTrue(editarConVuelo.contains("\"numeroVuelo\":\"LA100\""))
     }
 }

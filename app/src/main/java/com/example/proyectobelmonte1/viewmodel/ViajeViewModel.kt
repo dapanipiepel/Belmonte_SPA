@@ -13,11 +13,17 @@ import com.example.proyectobelmonte1.data.ViajeRepository
 import com.example.proyectobelmonte1.data.local.AppDatabase
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
+import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
@@ -59,6 +65,21 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     var empresas by mutableStateOf<List<EmpresaResumenDto>>(emptyList())
         private set
 
+    var paises by mutableStateOf<List<PaisDto>>(emptyList())
+        private set
+
+    var tiposDocumento by mutableStateOf<List<TipoDocumentoDto>>(emptyList())
+        private set
+
+    var tiposVehiculo by mutableStateOf<List<TipoVehiculoDto>>(emptyList())
+        private set
+
+    var marcasVehiculo by mutableStateOf<List<MarcaVehiculoDto>>(emptyList())
+        private set
+
+    var modelosVehiculo by mutableStateOf<List<ModeloVehiculoDto>>(emptyList())
+        private set
+
     var conductoresActivos by mutableStateOf<List<UsuarioAuthDto>>(emptyList())
         private set
 
@@ -94,6 +115,11 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         vehiculos = emptyList()
         comunas = emptyList()
         empresas = emptyList()
+        paises = emptyList()
+        tiposDocumento = emptyList()
+        tiposVehiculo = emptyList()
+        marcasVehiculo = emptyList()
+        modelosVehiculo = emptyList()
         conductoresActivos = emptyList()
         pasajerosEncontrados = emptyList()
         historial = emptyList()
@@ -182,6 +208,112 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                     is Resultado.ResultadoIncierto -> mensaje = res.mensaje
                 }
             }
+        }
+    }
+
+    fun cargarCatalogosPasajero() {
+        viewModelScope.launch {
+            val repo = catalogoRepository ?: return@launch
+            when (val res = repo.obtenerPaises()) {
+                is Resultado.Exito -> paises = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+            when (val res = repo.obtenerTiposDocumento()) {
+                is Resultado.Exito -> tiposDocumento = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+            when (val res = repo.obtenerEmpresas(soloActivas = true)) {
+                is Resultado.Exito -> empresas = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+        }
+    }
+
+    fun cargarCatalogosVehiculos() {
+        viewModelScope.launch {
+            val repo = vehiculoRepository ?: return@launch
+            when (val res = repo.obtenerTipos()) {
+                is Resultado.Exito -> tiposVehiculo = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+            when (val res = repo.obtenerMarcas()) {
+                is Resultado.Exito -> marcasVehiculo = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+            when (val res = repo.obtenerModelos()) {
+                is Resultado.Exito -> modelosVehiculo = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+        }
+    }
+
+    fun crearPasajero(
+        nombreCompleto: String,
+        paisDocumentoId: Long,
+        tipoDocumentoId: Long,
+        numeroDocumento: String,
+        email: String,
+        telefono: String,
+        empresaId: Long,
+        onSuccess: (PasajeroDto) -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val repo = catalogoRepository ?: return@launch
+            cargando = true
+            val req = CrearPasajeroRequest(
+                nombreCompleto = nombreCompleto.trim(),
+                paisDocumentoId = paisDocumentoId,
+                tipoDocumentoId = tipoDocumentoId,
+                numeroDocumento = numeroDocumento.trim(),
+                email = email.trim(),
+                telefono = telefono.trim(),
+                empresaId = empresaId
+            )
+            when (val res = repo.crearPasajero(req)) {
+                is Resultado.Exito -> {
+                    mensaje = "Pasajero creado: ${res.datos.nombreCompleto ?: "#${res.datos.idPasajero}"}"
+                    onSuccess(res.datos)
+                }
+                is Resultado.ErrorRed -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (!res.sesionExpirada) {
+                        val err = "Error (${res.codigo}): ${res.mensaje}"
+                        mensaje = err
+                        onError(err)
+                    }
+                }
+                is Resultado.OperacionPendiente -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
+                }
+                is Resultado.ResultadoIncierto -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
+                }
+            }
+            cargando = false
         }
     }
 
@@ -343,7 +475,7 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                 destino = destino,
                 fechaHoraViaje = fechaHoraViaje,
                 fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
-                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
+                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null }?.take(30),
                 motivo = motivo?.trim()?.ifBlank { null }
             )
             when (val res = viajeRepository.editarRuta(trasladoId, req)) {
@@ -389,6 +521,8 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelarTraslado(
         trasladoId: Long,
         motivo: String,
+        incluirFlotaInactiva: Boolean = false,
+        cargarConductores: Boolean = false,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -396,7 +530,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = viajeRepository.cancelarTraslado(trasladoId, motivo)) {
                 is Resultado.Exito -> {
                     mensaje = "Traslado cancelado"
-                    cargarDatos()
+                    cargarDatos(
+                        incluirFlotaInactiva = incluirFlotaInactiva,
+                        cargarConductores = cargarConductores
+                    )
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> mensaje = "Se requiere conexión a internet para cancelar el traslado."
@@ -436,31 +573,48 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         color: String?,
         capacidadPasajeros: Int,
         activo: Boolean = true,
-        onSuccess: () -> Unit = {}
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
     ) {
         viewModelScope.launch {
-            vehiculoRepository?.let { repo ->
-                val req = VehiculoRequest(
-                    tipoId = tipoId,
-                    modeloId = modeloId,
-                    patente = patente.trim().uppercase(),
-                    anio = anio,
-                    color = color?.trim()?.ifBlank { null },
-                    capacidadPasajeros = capacidadPasajeros,
-                    activo = activo
-                )
-                when (val res = repo.crearVehiculo(req)) {
-                    is Resultado.Exito -> {
-                        mensaje = "Vehículo creado con éxito"
-                        cargarVehiculos(soloActivos = false)
-                        onSuccess()
+            val repo = vehiculoRepository ?: return@launch
+            cargando = true
+            val req = VehiculoRequest(
+                tipoId = tipoId,
+                modeloId = modeloId,
+                patente = patente.trim().uppercase(),
+                anio = anio,
+                color = color?.trim()?.ifBlank { null },
+                capacidadPasajeros = capacidadPasajeros,
+                activo = activo
+            )
+            when (val res = repo.crearVehiculo(req)) {
+                is Resultado.Exito -> {
+                    mensaje = "Vehículo creado con éxito (${res.datos.patente.orEmpty()})"
+                    cargarVehiculos(soloActivos = false)
+                    onSuccess()
+                }
+                is Resultado.ErrorRed -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (!res.sesionExpirada) {
+                        val err = "Error (${res.codigo}): ${res.mensaje}"
+                        mensaje = err
+                        onError(err)
                     }
-                    is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
-                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                }
+                is Resultado.OperacionPendiente -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
+                }
+                is Resultado.ResultadoIncierto -> {
+                    mensaje = res.mensaje
+                    onError(res.mensaje)
                 }
             }
+            cargando = false
         }
     }
 

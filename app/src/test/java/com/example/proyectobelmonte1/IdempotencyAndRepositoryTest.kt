@@ -1,5 +1,6 @@
 package com.example.proyectobelmonte1
 
+import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
@@ -26,11 +27,13 @@ import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionResponse
 import com.example.proyectobelmonte1.data.remote.dto.SesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.SolicitarRecuperacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
@@ -188,6 +191,72 @@ class IdempotencyAndRepositoryTest {
         assertEquals("HiAce", resModelos.datos.first().nombre)
     }
 
+    @Test
+    fun catalogoRepositoryCargaPaisesTiposDocumentoFiltraConductoresYCreaPasajeroConIdempotencia() = runBlocking {
+        val clavesEnviadas = mutableListOf<String>()
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerPaises(): Response<List<PaisDto>> =
+                Response.success(listOf(PaisDto(6L, "Chile")))
+
+            override suspend fun obtenerTiposDocumento(): Response<List<TipoDocumentoDto>> =
+                Response.success(listOf(TipoDocumentoDto(6L, "RUT", "Rol Único Tributario")))
+
+            override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> =
+                Response.success(
+                    listOf(
+                        UsuarioAuthDto(1L, 1L, "Admin", "a@b.cl", "ADMINISTRADOR", 1),
+                        UsuarioAuthDto(2L, 2L, "Cond Activo", "c1@b.cl", "CONDUCTOR", 1),
+                        UsuarioAuthDto(3L, 3L, "Cond Inactivo", "c2@b.cl", "CONDUCTOR", 0)
+                    )
+                )
+
+            override suspend fun crearPasajero(
+                idempotencyKey: String,
+                request: CrearPasajeroRequest
+            ): Response<PasajeroDto> {
+                clavesEnviadas.add(idempotencyKey)
+                return Response.success(
+                    201,
+                    PasajeroDto(
+                        idPasajero = 99L,
+                        nombreCompleto = request.nombreCompleto,
+                        empresaId = request.empresaId,
+                        empresa = "Belmonte SPA"
+                    )
+                )
+            }
+        }
+
+        val repo = CatalogoRepository(api, IdempotencyKeyStore { "clave-pas-1" }, gson)
+
+        val paises = repo.obtenerPaises()
+        assertTrue(paises is Resultado.Exito)
+        assertEquals("Chile", (paises as Resultado.Exito).datos.single().nombrePais)
+
+        val tiposDoc = repo.obtenerTiposDocumento()
+        assertTrue(tiposDoc is Resultado.Exito)
+        assertEquals("RUT", (tiposDoc as Resultado.Exito).datos.single().codigoTipo)
+
+        val conductores = repo.obtenerConductoresActivos()
+        assertTrue(conductores is Resultado.Exito)
+        assertEquals(listOf(2L), (conductores as Resultado.Exito).datos.map { it.idUsuario })
+
+        val creado = repo.crearPasajero(
+            CrearPasajeroRequest(
+                nombreCompleto = "Sofía Prueba",
+                paisDocumentoId = 6L,
+                tipoDocumentoId = 6L,
+                numeroDocumento = "18.111.222-3",
+                email = "sofia@belmonte.cl",
+                telefono = "+56911112222",
+                empresaId = 1L
+            )
+        )
+        assertTrue(creado is Resultado.Exito)
+        assertEquals(99L, (creado as Resultado.Exito).datos.idPasajero)
+        assertEquals(listOf("clave-pas-1"), clavesEnviadas)
+    }
+
     private fun crearTrasladoRequestEjemplo() = CrearTrasladoRequest(
         origen = UbicacionRequestDto(15L, "Av. Providencia 1234"),
         destino = UbicacionRequestDto(22L, "Aeropuerto"),
@@ -235,6 +304,8 @@ class IdempotencyAndRepositoryTest {
         override suspend fun cambiarPasswordRecuperacion(request: CambiarPasswordRecuperacionRequest): Response<MensajeResponse> = TODO()
         override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> = TODO()
         override suspend fun obtenerComunas(): Response<List<ComunaDto>> = TODO()
+        override suspend fun obtenerPaises(): Response<List<PaisDto>> = TODO()
+        override suspend fun obtenerTiposDocumento(): Response<List<TipoDocumentoDto>> = TODO()
         override suspend fun obtenerEmpresas(q: String?, soloActivas: Boolean?): Response<List<EmpresaResumenDto>> = TODO()
         override suspend fun crearPasajero(idempotencyKey: String, request: CrearPasajeroRequest): Response<PasajeroDto> = TODO()
         override suspend fun consultarOperacionPasajero(clave: String): Response<OperacionEstadoResponse> = TODO()

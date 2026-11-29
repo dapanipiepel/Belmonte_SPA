@@ -66,6 +66,17 @@ data class CambiarPasswordRecuperacionRequest(
     @SerializedName("password") val password: String
 )
 
+data class PaisDto(
+    @SerializedName("idPais") val idPais: Long,
+    @SerializedName("nombrePais") val nombrePais: String
+)
+
+data class TipoDocumentoDto(
+    @SerializedName("idTipoDocumento") val idTipoDocumento: Long,
+    @SerializedName("codigoTipo") val codigoTipo: String,
+    @SerializedName("descripcion") val descripcion: String? = null
+)
+
 data class ComunaDto(
     @SerializedName("idComuna") val idComuna: Long,
     @SerializedName("nombreComuna") val nombreComuna: String,

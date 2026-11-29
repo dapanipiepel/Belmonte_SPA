@@ -1,0 +1,113 @@
+package com.example.proyectobelmonte1
+
+import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.view.components.FormHelpers
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneOffset
+
+class FormHelpersTest {
+
+    @Test
+    fun resuelveIdSeleccionadoCuandoCatalogoLlegaDespuesDeLosTraslados() {
+        // Estado inicial sin catálogos -> queda null
+        assertNull(FormHelpers.resolverIdSeleccionado(actual = null, idsDisponibles = emptyList()))
+
+        // Llegan los catálogos -> preselecciona preferido si existe, si no el primero
+        assertEquals(8L, FormHelpers.resolverIdSeleccionado(actual = null, idsDisponibles = listOf(8L, 9L)))
+        assertEquals(9L, FormHelpers.resolverIdSeleccionado(actual = null, idsDisponibles = listOf(8L, 9L), preferido = 9L))
+
+        // Conserva selección manual válida del usuario
+        assertEquals(9L, FormHelpers.resolverIdSeleccionado(actual = 9L, idsDisponibles = listOf(8L, 9L), preferido = 8L))
+
+        // Si el elemento seleccionado deja de existir (ej. vehículo desactivado), cae al preferido o al primero activo
+        assertEquals(10L, FormHelpers.resolverIdSeleccionado(actual = 2L, idsDisponibles = listOf(10L, 11L)))
+    }
+
+    @Test
+    fun construyeRangoIsoConOffsetYValidaDuracionPositiva() {
+        val zone = ZoneOffset.ofHours(-3)
+        val rango = FormHelpers.construirRangoIsoConOffset(
+            fecha = LocalDate.of(2026, 11, 29),
+            hora = LocalTime.of(14, 30),
+            duracionMinutos = 90L,
+            zoneId = zone
+        )
+        assertEquals("2026-11-29T14:30:00-03:00", rango?.first)
+        assertEquals("2026-11-29T16:00:00-03:00", rango?.second)
+
+        assertNull(
+            FormHelpers.construirRangoIsoConOffset(
+                fecha = LocalDate.of(2026, 11, 29),
+                hora = LocalTime.of(14, 30),
+                duracionMinutos = 0L,
+                zoneId = zone
+            )
+        )
+    }
+
+    @Test
+    fun conversionDatePickerUtcNoDesplazaFecha() {
+        val fecha = LocalDate.of(2026, 11, 29)
+        val millis = FormHelpers.localDateToPickerMillis(fecha)
+        assertEquals(fecha, FormHelpers.pickerMillisToLocalDate(millis))
+    }
+
+    @Test
+    fun parseaFechaHoraLocalYCalculaDuracion() {
+        val zone = ZoneOffset.ofHours(-3)
+        val parsed = FormHelpers.parsearFechaHoraLocal("2026-11-29T17:15:00Z", zone)
+        assertEquals(LocalDate.of(2026, 11, 29), parsed?.first)
+        assertEquals(LocalTime.of(14, 15), parsed?.second)
+
+        val duracion = FormHelpers.calcularDuracionMinutos(
+            inicioIso = "2026-11-29T17:15:00Z",
+            terminoIso = "2026-11-29T18:45:00Z"
+        )
+        assertEquals(90L, duracion)
+    }
+
+    @Test
+    fun sanitizaNumeroVueloSegunContrato() {
+        assertNull(FormHelpers.sanitizarNumeroVuelo(null))
+        assertNull(FormHelpers.sanitizarNumeroVuelo("   "))
+        assertEquals("LA100", FormHelpers.sanitizarNumeroVuelo("  LA100  "))
+        val largo = "A".repeat(50)
+        assertEquals(30, FormHelpers.sanitizarNumeroVuelo(largo)?.length)
+    }
+
+    @Test
+    fun filtraConductoresActivosVehiculosActivosYModelosPorMarca() {
+        val usuarios = listOf(
+            UsuarioAuthDto(1L, 1L, "Admin", "a@b.cl", "ADMINISTRADOR", 1),
+            UsuarioAuthDto(8L, 8L, "Conductor Activo", "c1@b.cl", "CONDUCTOR", 1),
+            UsuarioAuthDto(9L, 9L, "Conductor Inactivo", "c2@b.cl", "CONDUCTOR", 0)
+        )
+        val conductores = FormHelpers.filtrarConductoresActivos(usuarios)
+        assertEquals(listOf(8L), conductores.map { it.idUsuario })
+        assertEquals("Conductor Activo (#8)", FormHelpers.etiquetaConductor(conductores.first()))
+
+        val vehiculos = listOf(
+            VehiculoResponse(1L, marca = "Toyota", modelo = "Corolla", patente = "ABCD12", capacidadPasajeros = 4, activo = true),
+            VehiculoResponse(2L, marca = "Mercedes-Benz", modelo = "Vito", patente = "EFGH34", capacidadPasajeros = 8, activo = false)
+        )
+        val activos = FormHelpers.filtrarVehiculosActivos(vehiculos)
+        assertEquals(listOf(1L), activos.map { it.id })
+        val etiqueta = FormHelpers.etiquetaVehiculo(activos.first())
+        assertTrue(etiqueta.contains("ABCD12"))
+        assertTrue(etiqueta.contains("Toyota Corolla"))
+        assertTrue(etiqueta.contains("Cap: 4"))
+
+        val modelos = listOf(
+            ModeloVehiculoDto(1L, 10L, "Corolla"),
+            ModeloVehiculoDto(2L, 20L, "Vito")
+        )
+        assertEquals(listOf(1L), FormHelpers.filtrarModelosPorMarca(modelos, 10L).map { it.id })
+    }
+}

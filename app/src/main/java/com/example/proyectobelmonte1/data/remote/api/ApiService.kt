@@ -20,11 +20,13 @@ import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionResponse
 import com.example.proyectobelmonte1.data.remote.dto.SesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.SolicitarRecuperacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
@@ -89,6 +91,12 @@ interface ApiService {
 
     @GET("api/comunas")
     suspend fun obtenerComunas(): Response<List<ComunaDto>>
+
+    @GET("api/paises")
+    suspend fun obtenerPaises(): Response<List<PaisDto>>
+
+    @GET("api/tipos-documento")
+    suspend fun obtenerTiposDocumento(): Response<List<TipoDocumentoDto>>
 
     @GET("api/empresas")
     suspend fun obtenerEmpresas(

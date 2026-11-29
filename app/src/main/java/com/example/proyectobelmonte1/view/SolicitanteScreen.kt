@@ -6,49 +6,66 @@ import android.location.Geocoder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
+import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.FormHelpers
+import com.example.proyectobelmonte1.view.components.SelectorDropdown
+import com.example.proyectobelmonte1.view.components.SelectorFechaHoraRow
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.coroutines.resume
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SolicitanteScreen(
     navController: NavController,
@@ -58,14 +75,19 @@ fun SolicitanteScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var pasajeroIdsInput by rememberSaveable { mutableStateOf("") }
+    var pasajerosSeleccionados by remember { mutableStateOf<List<PasajeroDto>>(emptyList()) }
     var busquedaPasajero by rememberSaveable { mutableStateOf("") }
-    var fecha by rememberSaveable { mutableStateOf("") }
-    var hora by rememberSaveable { mutableStateOf("") }
+    var mostrarDialogoNuevoPasajero by rememberSaveable { mutableStateOf(false) }
+
+    var fechaSeleccionada by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
+    var horaSeleccionada by remember {
+        mutableStateOf<LocalTime?>(LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0))
+    }
     var duracionMinutos by rememberSaveable { mutableStateOf("60") }
-    var comunaOrigenIdInput by rememberSaveable { mutableStateOf("") }
+
+    var comunaOrigenId by rememberSaveable { mutableStateOf<Long?>(null) }
     var origen by rememberSaveable { mutableStateOf("") }
-    var comunaDestinoIdInput by rememberSaveable { mutableStateOf("") }
+    var comunaDestinoId by rememberSaveable { mutableStateOf<Long?>(null) }
     var destino by rememberSaveable { mutableStateOf("") }
     var numeroVuelo by rememberSaveable { mutableStateOf("") }
     var mensajeLocal by rememberSaveable { mutableStateOf("") }
@@ -73,17 +95,21 @@ fun SolicitanteScreen(
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()
         viajeViewModel.cargarComunas()
+        viajeViewModel.cargarCatalogosPasajero()
     }
 
     LaunchedEffect(viajeViewModel.comunas) {
-        if (comunaOrigenIdInput.isBlank() && viajeViewModel.comunas.isNotEmpty()) {
-            comunaOrigenIdInput = viajeViewModel.comunas.first().idComuna.toString()
-        }
-        if (comunaDestinoIdInput.isBlank() && viajeViewModel.comunas.size >= 2) {
-            comunaDestinoIdInput = viajeViewModel.comunas[1].idComuna.toString()
-        } else if (comunaDestinoIdInput.isBlank() && viajeViewModel.comunas.isNotEmpty()) {
-            comunaDestinoIdInput = viajeViewModel.comunas.first().idComuna.toString()
-        }
+        val ids = viajeViewModel.comunas.map { it.idComuna }
+        comunaOrigenId = FormHelpers.resolverIdSeleccionado(
+            actual = comunaOrigenId,
+            idsDisponibles = ids
+        )
+        val preferidaDestino = ids.getOrNull(1) ?: ids.firstOrNull()
+        comunaDestinoId = FormHelpers.resolverIdSeleccionado(
+            actual = comunaDestinoId,
+            idsDisponibles = ids,
+            preferido = preferidaDestino
+        )
     }
 
     Column(
@@ -138,10 +164,28 @@ fun SolicitanteScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
-                Text(
-                    text = "Pasajeros (IDs registrados)",
-                    style = MaterialTheme.typography.titleMedium
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Pasajeros (${pasajerosSeleccionados.size})",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    TextButton(
+                        onClick = {
+                            if (viajeViewModel.paises.isEmpty() ||
+                                viajeViewModel.tiposDocumento.isEmpty() ||
+                                viajeViewModel.empresas.isEmpty()
+                            ) {
+                                viajeViewModel.cargarCatalogosPasajero()
+                            }
+                            mostrarDialogoNuevoPasajero = true
+                        }
+                    ) {
+                        Text("+ Nuevo pasajero")
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -155,64 +199,97 @@ fun SolicitanteScreen(
                         singleLine = true
                     )
                     OutlinedButton(
-                        onClick = { viajeViewModel.buscarPasajeros("NOMBRE", busquedaPasajero) }
+                        onClick = { viajeViewModel.buscarPasajeros("NOMBRE", busquedaPasajero) },
+                        enabled = busquedaPasajero.isNotBlank() && !viajeViewModel.cargando
                     ) {
                         Text("Buscar")
                     }
                 }
 
+                if (pasajerosSeleccionados.isNotEmpty()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        pasajerosSeleccionados.forEach { p ->
+                            val nombre = p.nombreCompleto?.ifBlank { null } ?: "Pasajero #${p.idPasajero}"
+                            InputChip(
+                                selected = true,
+                                onClick = {
+                                    pasajerosSeleccionados = pasajerosSeleccionados.filterNot { it.idPasajero == p.idPasajero }
+                                },
+                                label = { Text("$nombre (#${p.idPasajero})") },
+                                trailingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Quitar pasajero",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Busca y selecciona al menos un pasajero o crea uno nuevo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 if (viajeViewModel.pasajerosEncontrados.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        viajeViewModel.pasajerosEncontrados.take(5).forEach { p ->
+                        Text(
+                            text = "Resultados de búsqueda:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        viajeViewModel.pasajerosEncontrados.take(6).forEach { p ->
+                            val yaSeleccionado = pasajerosSeleccionados.any { it.idPasajero == p.idPasajero }
+                            val etiqueta = buildString {
+                                append(if (yaSeleccionado) "✓ " else "+ ")
+                                append(p.nombreCompleto?.ifBlank { null } ?: "Pasajero #${p.idPasajero}")
+                                if (!p.empresa.isNullOrBlank()) append(" (${p.empresa})")
+                            }
                             OutlinedButton(
                                 onClick = {
-                                    val actuales = parsearIds(pasajeroIdsInput).toMutableSet()
-                                    actuales.add(p.idPasajero)
-                                    pasajeroIdsInput = actuales.joinToString(",")
+                                    if (!yaSeleccionado) {
+                                        pasajerosSeleccionados = pasajerosSeleccionados + p
+                                    }
                                 },
+                                enabled = !yaSeleccionado,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("+ #${p.idPasajero} ${p.nombreCompleto.orEmpty()} (${p.empresa.orEmpty()})")
+                                Text(etiqueta)
                             }
                         }
                     }
                 }
 
-                OutlinedTextField(
-                    value = pasajeroIdsInput,
-                    onValueChange = { pasajeroIdsInput = it },
-                    label = { Text("IDs de pasajeros (ej.: 1, 2)") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Text(
+                    text = "Fecha y hora del traslado",
+                    style = MaterialTheme.typography.titleMedium
+                )
+
+                SelectorFechaHoraRow(
+                    fechaSeleccionada = fechaSeleccionada,
+                    horaSeleccionada = horaSeleccionada,
+                    onFechaChange = { fechaSeleccionada = it },
+                    onHoraChange = { horaSeleccionada = it },
+                    enabled = !viajeViewModel.cargando
                 )
 
                 OutlinedTextField(
-                    value = fecha,
-                    onValueChange = { fecha = it },
-                    label = { Text("Fecha (AAAA-MM-DD)") },
+                    value = duracionMinutos,
+                    onValueChange = { duracionMinutos = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Duración estimada (minutos)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = hora,
-                        onValueChange = { hora = it },
-                        label = { Text("Hora (HH:MM)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = duracionMinutos,
-                        onValueChange = { duracionMinutos = it },
-                        label = { Text("Duración (min)") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -221,20 +298,14 @@ fun SolicitanteScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
 
-                if (viajeViewModel.comunas.isNotEmpty()) {
-                    Text(
-                        text = "Comunas cargadas: ${viajeViewModel.comunas.size} (ej.: ${viajeViewModel.comunas.take(3).joinToString { "${it.idComuna}=${it.nombreComuna}" }})",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                OutlinedTextField(
-                    value = comunaOrigenIdInput,
-                    onValueChange = { comunaOrigenIdInput = it },
-                    label = { Text("ID Comuna de origen") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                SelectorDropdown(
+                    label = "Comuna de origen",
+                    items = viajeViewModel.comunas,
+                    selectedItem = viajeViewModel.comunas.find { it.idComuna == comunaOrigenId },
+                    itemLabel = { FormHelpers.etiquetaComuna(it) },
+                    onSelect = { comunaOrigenId = it.idComuna },
+                    emptyText = "Cargando comunas...",
+                    enabled = !viajeViewModel.cargando
                 )
 
                 OutlinedTextField(
@@ -246,12 +317,14 @@ fun SolicitanteScreen(
                     singleLine = true
                 )
 
-                OutlinedTextField(
-                    value = comunaDestinoIdInput,
-                    onValueChange = { comunaDestinoIdInput = it },
-                    label = { Text("ID Comuna de destino") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
+                SelectorDropdown(
+                    label = "Comuna de destino",
+                    items = viajeViewModel.comunas,
+                    selectedItem = viajeViewModel.comunas.find { it.idComuna == comunaDestinoId },
+                    itemLabel = { FormHelpers.etiquetaComuna(it) },
+                    onSelect = { comunaDestinoId = it.idComuna },
+                    emptyText = "Cargando comunas...",
+                    enabled = !viajeViewModel.cargando
                 )
 
                 OutlinedTextField(
@@ -265,7 +338,7 @@ fun SolicitanteScreen(
 
                 OutlinedTextField(
                     value = numeroVuelo,
-                    onValueChange = { numeroVuelo = it },
+                    onValueChange = { numeroVuelo = it.take(FormHelpers.MAX_NUMERO_VUELO_LENGTH) },
                     label = { Text("Número de vuelo (opcional)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
@@ -273,20 +346,28 @@ fun SolicitanteScreen(
 
                 Button(
                     onClick = {
-                        val ids = parsearIds(pasajeroIdsInput)
-                        val cOrigen = comunaOrigenIdInput.trim().toLongOrNull()
-                        val cDestino = comunaDestinoIdInput.trim().toLongOrNull()
-                        val minutos = duracionMinutos.trim().toLongOrNull()?.takeIf { it > 0 } ?: 60L
-                        val fechasIso = construirFechasIsoConOffset(fecha.trim(), hora.trim(), minutos)
+                        val ids = pasajerosSeleccionados.map { it.idPasajero }.distinct()
+                        val cOrigen = comunaOrigenId
+                        val cDestino = comunaDestinoId
+                        val minutos = duracionMinutos.trim().toLongOrNull() ?: 0L
+                        val fechaSel = fechaSeleccionada
+                        val horaSel = horaSeleccionada
+                        val fechasIso = if (fechaSel != null && horaSel != null) {
+                            FormHelpers.construirRangoIsoConOffset(fechaSel, horaSel, minutos)
+                        } else {
+                            null
+                        }
 
                         when {
-                            ids.isEmpty() -> mensajeLocal = "Indica al menos un ID de pasajero válido."
-                            cOrigen == null || cOrigen <= 0 || cDestino == null || cDestino <= 0 ->
-                                mensajeLocal = "Indica IDs de comuna válidos para origen y destino."
+                            ids.isEmpty() -> mensajeLocal = "Selecciona o crea al menos un pasajero."
+                            cOrigen == null || cDestino == null ->
+                                mensajeLocal = "Selecciona las comunas de origen y destino."
                             origen.isBlank() || destino.isBlank() ->
                                 mensajeLocal = "Completa las direcciones de origen y destino."
+                            fechaSel == null || horaSel == null ->
+                                mensajeLocal = "Selecciona fecha y hora del traslado."
                             fechasIso == null ->
-                                mensajeLocal = "Formato inválido. Usa Fecha AAAA-MM-DD y Hora HH:MM."
+                                mensajeLocal = "La duración estimada debe ser mayor a 0 minutos."
                             else -> {
                                 scope.launch {
                                     mensajeLocal = "Buscando coordenadas opcionales..."
@@ -305,11 +386,10 @@ fun SolicitanteScreen(
                                         fechaHoraViaje = fechasIso.first,
                                         fechaHoraTerminoEstimado = fechasIso.second,
                                         pasajeroIds = ids,
-                                        numeroVuelo = numeroVuelo.trim().ifBlank { null },
+                                        numeroVuelo = FormHelpers.sanitizarNumeroVuelo(numeroVuelo),
                                         onSuccess = {
-                                            pasajeroIdsInput = ""
-                                            fecha = ""
-                                            hora = ""
+                                            pasajerosSeleccionados = emptyList()
+                                            busquedaPasajero = ""
                                             origen = ""
                                             destino = ""
                                             numeroVuelo = ""
@@ -324,7 +404,11 @@ fun SolicitanteScreen(
                     enabled = !viajeViewModel.cargando
                 ) {
                     if (viajeViewModel.cargando) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary)
+                        CircularProgressIndicator(
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(22.dp),
+                            strokeWidth = 2.dp
+                        )
                     } else {
                         Text("Guardar y Enviar Solicitud")
                     }
@@ -357,34 +441,23 @@ fun SolicitanteScreen(
             )
         } else if (lista.isNotEmpty()) {
             lista.forEach { t ->
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "${t.origen?.direccionSegura ?: "Origen"} → ${t.destino?.direccionSegura ?: "Destino"}",
-                            fontWeight = FontWeight.Bold
+                TarjetaSolicitudSolicitante(
+                    trasladoId = t.id,
+                    origen = t.origen?.direccionSegura ?: "Origen",
+                    destino = t.destino?.direccionSegura ?: "Destino",
+                    pasajeros = t.resumenPasajeros,
+                    fechaHora = t.fechaHoraViaje.orEmpty(),
+                    estado = t.estadoSeguro,
+                    cargando = viajeViewModel.cargando,
+                    onVerDetalle = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
+                    onCancelar = { motivo, onSuccess ->
+                        viajeViewModel.cancelarTraslado(
+                            trasladoId = t.id,
+                            motivo = motivo,
+                            onSuccess = onSuccess
                         )
-                        Text(text = "Pasajeros: ${t.resumenPasajeros}")
-                        Text(text = "Fecha/Hora: ${t.fechaHoraViaje.orEmpty()}")
-                        Text(
-                            text = "Estado: ${t.estadoSeguro}",
-                            color = MaterialTheme.colorScheme.primary,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        OutlinedButton(
-                            onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Ver Historial y Detalle")
-                        }
                     }
-                }
+                )
             }
         } else {
             viajeViewModel.viajesLocales.forEach { v ->
@@ -419,34 +492,317 @@ fun SolicitanteScreen(
             }
         }
     }
-}
 
-private fun parsearIds(raw: String): List<Long> {
-    return raw.split(",", ";", " ")
-        .mapNotNull { it.trim().toLongOrNull() }
-        .filter { it > 0 }
-        .distinct()
-}
-
-private fun construirFechasIsoConOffset(
-    fecha: String,
-    hora: String,
-    duracionMinutos: Long
-): Pair<String, String>? {
-    return try {
-        val localDate = LocalDate.parse(fecha)
-        val localTime = LocalTime.parse(hora)
-        val inicio = LocalDateTime.of(localDate, localTime)
-            .atZone(ZoneId.systemDefault())
-            .toOffsetDateTime()
-        val termino = inicio.plusMinutes(duracionMinutos)
-        Pair(
-            inicio.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-            termino.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+    if (mostrarDialogoNuevoPasajero) {
+        DialogoAltaPasajero(
+            paises = viajeViewModel.paises,
+            tiposDocumento = viajeViewModel.tiposDocumento,
+            empresas = viajeViewModel.empresas,
+            cargando = viajeViewModel.cargando,
+            onDismiss = { mostrarDialogoNuevoPasajero = false },
+            onCrear = { nombre, paisId, tipoDocId, numDoc, email, tel, empresaId, onError ->
+                viajeViewModel.crearPasajero(
+                    nombreCompleto = nombre,
+                    paisDocumentoId = paisId,
+                    tipoDocumentoId = tipoDocId,
+                    numeroDocumento = numDoc,
+                    email = email,
+                    telefono = tel,
+                    empresaId = empresaId,
+                    onSuccess = { nuevo ->
+                        if (pasajerosSeleccionados.none { it.idPasajero == nuevo.idPasajero }) {
+                            pasajerosSeleccionados = pasajerosSeleccionados + nuevo
+                        }
+                        mostrarDialogoNuevoPasajero = false
+                    },
+                    onError = onError
+                )
+            }
         )
-    } catch (_: Exception) {
-        null
     }
+}
+
+@Composable
+private fun TarjetaSolicitudSolicitante(
+    trasladoId: Long,
+    origen: String,
+    destino: String,
+    pasajeros: String,
+    fechaHora: String,
+    estado: String,
+    cargando: Boolean,
+    onVerDetalle: () -> Unit,
+    onCancelar: (String, () -> Unit) -> Unit
+) {
+    var mostrandoCancelacion by rememberSaveable(trasladoId) { mutableStateOf(false) }
+    var motivoCancelacion by rememberSaveable(trasladoId) { mutableStateOf("") }
+    var errorCancelacion by rememberSaveable(trasladoId) { mutableStateOf("") }
+    val puedeCancelar = estado == "PENDIENTE" || estado == "ASIGNADO"
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "$origen → $destino",
+                fontWeight = FontWeight.Bold
+            )
+            Text(text = "Pasajeros: $pasajeros")
+            Text(text = "Fecha/Hora: $fechaHora")
+            Text(
+                text = "Estado: $estado",
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+
+            OutlinedButton(
+                onClick = onVerDetalle,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Ver Historial y Detalle")
+            }
+
+            if (puedeCancelar) {
+                if (!mostrandoCancelacion) {
+                    OutlinedButton(
+                        onClick = {
+                            errorCancelacion = ""
+                            mostrandoCancelacion = true
+                        },
+                        enabled = !cargando,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Cancelar solicitud")
+                    }
+                } else {
+                    if (errorCancelacion.isNotBlank()) {
+                        Text(
+                            text = errorCancelacion,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    OutlinedTextField(
+                        value = motivoCancelacion,
+                        onValueChange = {
+                            motivoCancelacion = it
+                            if (errorCancelacion.isNotBlank()) errorCancelacion = ""
+                        },
+                        label = { Text("Motivo obligatorio de cancelación") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val motivoLimpio = motivoCancelacion.trim()
+                                if (motivoLimpio.isBlank()) {
+                                    errorCancelacion = "Debes indicar un motivo para cancelar."
+                                } else {
+                                    onCancelar(motivoLimpio) {
+                                        motivoCancelacion = ""
+                                        errorCancelacion = ""
+                                        mostrandoCancelacion = false
+                                    }
+                                }
+                            },
+                            enabled = !cargando && motivoCancelacion.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Confirmar")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                mostrandoCancelacion = false
+                                errorCancelacion = ""
+                            },
+                            enabled = !cargando,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Volver")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogoAltaPasajero(
+    paises: List<PaisDto>,
+    tiposDocumento: List<TipoDocumentoDto>,
+    empresas: List<EmpresaResumenDto>,
+    cargando: Boolean,
+    onDismiss: () -> Unit,
+    onCrear: (
+        nombreCompleto: String,
+        paisId: Long,
+        tipoDocumentoId: Long,
+        numeroDocumento: String,
+        email: String,
+        telefono: String,
+        empresaId: Long,
+        onError: (String) -> Unit
+    ) -> Unit
+) {
+    var nombreCompleto by rememberSaveable { mutableStateOf("") }
+    var paisId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var tipoDocumentoId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var numeroDocumento by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    var telefono by rememberSaveable { mutableStateOf("") }
+    var empresaId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var errorLocal by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(paises) {
+        paisId = FormHelpers.resolverIdSeleccionado(paisId, paises.map { it.idPais })
+    }
+    LaunchedEffect(tiposDocumento) {
+        tipoDocumentoId = FormHelpers.resolverIdSeleccionado(
+            tipoDocumentoId,
+            tiposDocumento.map { it.idTipoDocumento }
+        )
+    }
+    LaunchedEffect(empresas) {
+        empresaId = FormHelpers.resolverIdSeleccionado(empresaId, empresas.map { it.idEmpresa })
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!cargando) onDismiss() },
+        title = { Text("Alta rápida de pasajero") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = nombreCompleto,
+                    onValueChange = { nombreCompleto = it },
+                    label = { Text("Nombre completo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                SelectorDropdown(
+                    label = "País del documento",
+                    items = paises,
+                    selectedItem = paises.find { it.idPais == paisId },
+                    itemLabel = { it.nombrePais },
+                    onSelect = { paisId = it.idPais },
+                    emptyText = "Cargando países...",
+                    enabled = !cargando
+                )
+
+                SelectorDropdown(
+                    label = "Tipo de documento",
+                    items = tiposDocumento,
+                    selectedItem = tiposDocumento.find { it.idTipoDocumento == tipoDocumentoId },
+                    itemLabel = { td ->
+                        if (!td.descripcion.isNullOrBlank()) "${td.codigoTipo} · ${td.descripcion}" else td.codigoTipo
+                    },
+                    onSelect = { tipoDocumentoId = it.idTipoDocumento },
+                    emptyText = "Cargando tipos...",
+                    enabled = !cargando
+                )
+
+                OutlinedTextField(
+                    value = numeroDocumento,
+                    onValueChange = { numeroDocumento = it },
+                    label = { Text("Número de documento (RUT/Pasaporte)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("Correo electrónico") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = telefono,
+                    onValueChange = { telefono = it },
+                    label = { Text("Teléfono") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                SelectorDropdown(
+                    label = "Empresa",
+                    items = empresas,
+                    selectedItem = empresas.find { it.idEmpresa == empresaId },
+                    itemLabel = { "${it.razonSocial} (${it.rutEmpresa})" },
+                    onSelect = { empresaId = it.idEmpresa },
+                    emptyText = "Cargando empresas...",
+                    enabled = !cargando
+                )
+
+                if (errorLocal.isNotBlank()) {
+                    Text(
+                        text = errorLocal,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val pId = paisId
+                    val tdId = tipoDocumentoId
+                    val empId = empresaId
+                    when {
+                        nombreCompleto.isBlank() -> errorLocal = "Ingresa el nombre completo."
+                        pId == null -> errorLocal = "Selecciona el país del documento."
+                        tdId == null -> errorLocal = "Selecciona el tipo de documento."
+                        numeroDocumento.isBlank() -> errorLocal = "Ingresa el número de documento."
+                        email.isBlank() -> errorLocal = "Ingresa el correo electrónico."
+                        telefono.isBlank() -> errorLocal = "Ingresa el teléfono."
+                        empId == null -> errorLocal = "Selecciona una empresa."
+                        else -> {
+                            errorLocal = ""
+                            onCrear(
+                                nombreCompleto.trim(),
+                                pId,
+                                tdId,
+                                numeroDocumento.trim(),
+                                email.trim(),
+                                telefono.trim(),
+                                empId
+                            ) { err ->
+                                errorLocal = err
+                            }
+                        }
+                    }
+                },
+                enabled = !cargando
+            ) {
+                Text("Crear pasajero")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !cargando
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @Suppress("DEPRECATION")

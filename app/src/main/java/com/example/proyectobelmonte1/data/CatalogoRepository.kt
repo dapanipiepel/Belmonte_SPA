@@ -8,7 +8,9 @@ import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroResponse
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
+import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.google.gson.Gson
 import java.io.IOException
@@ -31,6 +33,36 @@ class CatalogoRepository(
             Resultado.ErrorRed("Sin conexión al cargar comunas.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al cargar comunas.")
+        }
+    }
+
+    suspend fun obtenerPaises(): Resultado<List<PaisDto>> {
+        return try {
+            val response = apiService.obtenerPaises()
+            if (response.isSuccessful) {
+                Resultado.Exito(response.body() ?: emptyList())
+            } else {
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar países.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al cargar países.")
+        }
+    }
+
+    suspend fun obtenerTiposDocumento(): Resultado<List<TipoDocumentoDto>> {
+        return try {
+            val response = apiService.obtenerTiposDocumento()
+            if (response.isSuccessful) {
+                Resultado.Exito(response.body() ?: emptyList())
+            } else {
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar tipos de documento.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al cargar tipos de documento.")
         }
     }
 
