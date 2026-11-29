@@ -1,11 +1,9 @@
 package com.example.proyectobelmonte1.view
 
-import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -45,6 +44,8 @@ fun LoginScreen(
 ) {
     val correo = loginViewModel.correo
     val contrasena = loginViewModel.contrasena
+    val cargando = loginViewModel.cargando
+    val errorMensaje = loginViewModel.errorMensaje
 
     Column(
         modifier = Modifier
@@ -122,12 +123,11 @@ fun LoginScreen(
 
             OutlinedTextField(
                 value = correo,
-                onValueChange = { nuevoCorreo ->
-                    loginViewModel.actualizarCorreo(nuevoCorreo)
-                },
+                onValueChange = { loginViewModel.actualizarCorreo(it) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("nombre@empresa.cl") },
                 singleLine = true,
+                enabled = !cargando,
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email
                 ),
@@ -156,12 +156,11 @@ fun LoginScreen(
 
             OutlinedTextField(
                 value = contrasena,
-                onValueChange = { nuevaContrasena ->
-                    loginViewModel.actualizarContrasena(nuevaContrasena)
-                },
+                onValueChange = { loginViewModel.actualizarContrasena(it) },
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = { Text("Ingresa tu contraseña") },
                 singleLine = true,
+                enabled = !cargando,
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password
@@ -178,12 +177,12 @@ fun LoginScreen(
                 )
             )
 
-            if (loginViewModel.textoVisible) {
+            if (!errorMensaje.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Text(
-                    text = "Credenciales inválidas",
-                    color = Color.Red,
+                    text = errorMensaje,
+                    color = MaterialTheme.colorScheme.error,
                     fontSize = 14.sp
                 )
             }
@@ -192,41 +191,33 @@ fun LoginScreen(
 
             Button(
                 onClick = {
-                    val accesoPermitido = loginViewModel.validarCredenciales()
-
-                    Log.d("LoginScreen", "¿Credenciales válidas?: $accesoPermitido")
-
-                    if (accesoPermitido) {
-                        loginViewModel.guardarSesion {
-                            val usuario = loginViewModel.usuarioAutenticado
-                            usuario?.let {
-                                authViewModel.iniciarSesion(it.correo, it.rol.name)
+                    loginViewModel.iniciarSesion { session ->
+                        authViewModel.iniciarSesion(
+                            email = session.email,
+                            role = session.rol,
+                            nombre = session.nombreCompleto
+                        )
+                        val destino = when (
+                            try {
+                                RolUsuario.valueOf(session.rol.uppercase())
+                            } catch (_: Exception) {
+                                null
                             }
-
-                            when (usuario?.rol) {
-                                RolUsuario.ADMINISTRADOR -> {
-                                    navController.navigate(Routes.ADMINISTRADOR) {
-                                        popUpTo(Routes.LOGIN) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                                RolUsuario.SOLICITANTE -> {
-                                    navController.navigate(Routes.SOLICITANTE) {
-                                        popUpTo(Routes.LOGIN) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                                RolUsuario.CONDUCTOR -> {
-                                    navController.navigate(Routes.CONDUCTOR) {
-                                        popUpTo(Routes.LOGIN) { inclusive = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                                null -> Unit
+                        ) {
+                            RolUsuario.ADMINISTRADOR -> Routes.ADMINISTRADOR
+                            RolUsuario.SOLICITANTE -> Routes.SOLICITANTE
+                            RolUsuario.CONDUCTOR -> Routes.CONDUCTOR
+                            null -> null
+                        }
+                        if (destino != null) {
+                            navController.navigate(destino) {
+                                popUpTo(Routes.LOGIN) { inclusive = true }
+                                launchSingleTop = true
                             }
                         }
                     }
                 },
+                enabled = !cargando,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
@@ -235,33 +226,28 @@ fun LoginScreen(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
-                Text(
-                    text = "Iniciar sesión",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                if (cargando) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp),
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Text(
+                        text = "Iniciar sesión",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "¿No tienes cuenta? ",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp
-                )
-
-                Text(
-                    text = "Regístrate",
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Text(
+                text = "El acceso requiere cuenta invitada y activada por un administrador.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp
+            )
         }
 
         Spacer(modifier = Modifier.height(24.dp))

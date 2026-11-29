@@ -21,21 +21,24 @@ object RetrofitClient {
     private var tokenProvider: TokenProvider? = null
 
     @Volatile
+    private var onUnauthorizedHandler: () -> Unit = {}
+
+    @Volatile
     private var instance: ApiService? = null
 
     /**
-     * Inicializa RetrofitClient con el [TokenProvider] de la aplicación.
+     * Inicializa RetrofitClient con el [TokenProvider] y el manejador de sesión expirada (401).
      */
     @Synchronized
-    fun initialize(provider: TokenProvider) {
+    fun initialize(
+        provider: TokenProvider,
+        onUnauthorized: () -> Unit = {}
+    ) {
         this.tokenProvider = provider
+        this.onUnauthorizedHandler = onUnauthorized
         this.instance = null
     }
 
-    /**
-     * Obtiene la instancia de [ApiService].
-     * Lanza [IllegalStateException] si no se ha llamado previamente a [initialize].
-     */
     fun getInstance(): ApiService {
         return instance ?: synchronized(this) {
             instance ?: run {
@@ -43,21 +46,21 @@ object RetrofitClient {
                     ?: throw IllegalStateException(
                         "RetrofitClient no ha sido inicializado. Debe llamar a RetrofitClient.initialize(tokenProvider) antes de acceder a ApiService."
                     )
-                createApiService(provider = provider).also { instance = it }
+                createApiService(
+                    provider = provider,
+                    onUnauthorized = onUnauthorizedHandler
+                ).also { instance = it }
             }
         }
     }
 
-    /**
-     * Propiedad de acceso a [ApiService].
-     */
     val apiService: ApiService
         get() = getInstance()
 
-    /**
-     * Configura OkHttpClient con AuthInterceptor, tiempos de espera y logging protegido contra fuga de credenciales.
-     */
-    fun createOkHttpClient(provider: TokenProvider): OkHttpClient {
+    fun createOkHttpClient(
+        provider: TokenProvider,
+        onUnauthorized: () -> Unit = {}
+    ): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
             level = if (BuildConfig.DEBUG) {
                 HttpLoggingInterceptor.Level.HEADERS
@@ -73,19 +76,17 @@ object RetrofitClient {
             .connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
             .writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            .addInterceptor(AuthInterceptor(provider))
+            .addInterceptor(AuthInterceptor(provider, onUnauthorized))
             .addInterceptor(loggingInterceptor)
             .build()
     }
 
-    /**
-     * Construye una instancia de [ApiService] utilizando la URL base de [ApiConfig].
-     */
     fun createApiService(
         baseUrl: String = ApiConfig.BASE_URL,
-        provider: TokenProvider
+        provider: TokenProvider,
+        onUnauthorized: () -> Unit = {}
     ): ApiService {
-        val okHttpClient = createOkHttpClient(provider)
+        val okHttpClient = createOkHttpClient(provider, onUnauthorized)
 
         return Retrofit.Builder()
             .baseUrl(baseUrl)

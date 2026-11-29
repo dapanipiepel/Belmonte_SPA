@@ -50,22 +50,28 @@ fun DetalleViajeScreen(
     var mensajePrecision by remember { mutableStateOf("") }
 
     LaunchedEffect(viajeId) {
-        viajeViewModel.cargarHistorial(viajeId)
-        viajeViewModel.cargarDatos()
+        viajeViewModel.cargarDetalle(viajeId)
     }
 
-    val traslado = viajeViewModel.traslados.find { it.id == viajeId }
+    val traslado = viajeViewModel.trasladoDetalle?.takeIf { it.id == viajeId }
+        ?: viajeViewModel.traslados.find { it.id == viajeId }
     val viajeLocal = viajeViewModel.viajesLocales.find { it.id == viajeId }
 
-    val origenDireccion = traslado?.origen?.direccion ?: viajeLocal?.origen ?: "Origen desconocido"
-    val destinoDireccion = traslado?.destino?.direccion ?: viajeLocal?.destino ?: "Destino desconocido"
+    val origenDireccion = traslado?.origen?.direccionSegura ?: viajeLocal?.origen ?: "Origen desconocido"
+    val destinoDireccion = traslado?.destino?.direccionSegura ?: viajeLocal?.destino ?: "Destino desconocido"
     val latOrigen = traslado?.origen?.latitud ?: viajeLocal?.latitudOrigen
     val lngOrigen = traslado?.origen?.longitud ?: viajeLocal?.longitudOrigen
     val latDestino = traslado?.destino?.latitud ?: viajeLocal?.latitudDestino
     val lngDestino = traslado?.destino?.longitud ?: viajeLocal?.longitudDestino
-    val pasajero = traslado?.pasajero ?: viajeLocal?.pasajero ?: ""
-    val estado = traslado?.estado ?: viajeLocal?.estado?.name ?: "PENDIENTE"
-    val conductor = traslado?.conductorNombre ?: viajeLocal?.conductor ?: "Sin asignar"
+    val pasajero = traslado?.resumenPasajeros ?: viajeLocal?.pasajero ?: ""
+    val estado = traslado?.estadoSeguro ?: viajeLocal?.estado?.name ?: "PENDIENTE"
+    val conductor = traslado?.conductorId?.let { viajeViewModel.descripcionConductor(it) }
+        ?: viajeLocal?.conductor
+        ?: "Sin asignar"
+    val vehiculo = traslado?.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) }
+        ?: viajeLocal?.vehiculoId?.let { "Vehículo #$it" }
+        ?: "Sin asignar"
+    val vuelo = traslado?.numeroVuelo ?: viajeLocal?.numeroVuelo
 
     Column(
         modifier = Modifier
@@ -97,10 +103,12 @@ fun DetalleViajeScreen(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(text = "Pasajero: $pasajero", fontWeight = FontWeight.SemiBold)
+                Text(text = "Pasajeros: $pasajero", fontWeight = FontWeight.SemiBold)
                 Text(text = "Origen: $origenDireccion")
                 Text(text = "Destino: $destinoDireccion")
+                if (!vuelo.isNullOrBlank()) Text(text = "Vuelo: $vuelo")
                 Text(text = "Conductor: $conductor")
+                Text(text = "Vehículo: $vehiculo")
                 Text(text = "Estado actual: $estado", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
 
                 if (mensajePrecision.isNotBlank()) {
@@ -179,13 +187,27 @@ fun DetalleViajeScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "${h.estadoAnterior ?: "CREADO"} → ${h.estadoNuevo}",
+                            text = "${h.tipo ?: "ESTADO"} · ${h.estado.orEmpty()}",
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        Text(text = "Fecha: ${h.fechaHora}", style = MaterialTheme.typography.bodySmall)
-                        if (!h.usuarioAccion.isNullOrBlank()) {
-                            Text(text = "Usuario: ${h.usuarioAccion}", style = MaterialTheme.typography.bodySmall)
+                        if (!h.fechaHora.isNullOrBlank()) {
+                            Text(text = "Fecha: ${h.fechaHora}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (h.usuarioId != null) {
+                            Text(text = "Usuario ID: #${h.usuarioId}", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (h.conductorAnteriorId != null || h.conductorNuevoId != null) {
+                            Text(
+                                text = "Conductor: ${h.conductorAnteriorId ?: "-"} → ${h.conductorNuevoId ?: "-"}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        if (h.vehiculoAnteriorId != null || h.vehiculoNuevoId != null) {
+                            Text(
+                                text = "Vehículo: ${h.vehiculoAnteriorId ?: "-"} → ${h.vehiculoNuevoId ?: "-"}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
                         }
                         if (!h.motivo.isNullOrBlank()) {
                             Text(text = "Motivo: ${h.motivo}", style = MaterialTheme.typography.bodySmall)
@@ -234,9 +256,13 @@ private fun abrirNavegacion(
 
     try {
         context.startActivity(intentWaze)
-    } catch (e: ActivityNotFoundException) {
-        val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destinoQuery&travelmode=driving")
-        val intentMaps = Intent(Intent.ACTION_VIEW, uriMaps)
-        context.startActivity(intentMaps)
+    } catch (_: ActivityNotFoundException) {
+        try {
+            val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destinoQuery&travelmode=driving")
+            val intentMaps = Intent(Intent.ACTION_VIEW, uriMaps)
+            context.startActivity(intentMaps)
+        } catch (_: ActivityNotFoundException) {
+            onAvisoPrecision("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
+        }
     }
 }

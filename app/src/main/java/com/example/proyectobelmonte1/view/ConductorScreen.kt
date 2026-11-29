@@ -36,7 +36,6 @@ import androidx.navigation.NavController
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
-import com.example.proyectobelmonte1.viewmodel.LoginViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 @Composable
@@ -44,7 +43,6 @@ fun ConductorScreen(
     navController: NavController,
     viajeViewModel: ViajeViewModel = viewModel(),
     authViewModel: AuthViewModel = viewModel(),
-    loginViewModel: LoginViewModel = viewModel(),
     onAbrirDetalle: (Long) -> Unit = { id -> navController.navigate("${Routes.DETALLE_VIAJE}/$id") }
 ) {
     LaunchedEffect(Unit) {
@@ -52,7 +50,7 @@ fun ConductorScreen(
     }
 
     val remotosAsignados = viajeViewModel.traslados.filter {
-        it.estado == "ASIGNADO" || it.estado == "EN_CURSO" || it.estado == "FINALIZADO"
+        it.estadoSeguro == "ASIGNADO" || it.estadoSeguro == "EN_CURSO" || it.estadoSeguro == "FINALIZADO"
     }
 
     val localesAsignados = viajeViewModel.viajesLocales.filter {
@@ -84,9 +82,10 @@ fun ConductorScreen(
 
         Button(
             onClick = {
-                loginViewModel.cerrarSesion {
+                viajeViewModel.limpiarEstado()
+                authViewModel.cerrarSesion {
                     navController.navigate(Routes.LOGIN) {
-                        popUpTo(Routes.CONDUCTOR) { inclusive = true }
+                        popUpTo(0) { inclusive = true }
                         launchSingleTop = true
                     }
                 }
@@ -119,15 +118,14 @@ fun ConductorScreen(
         } else if (remotosAsignados.isNotEmpty()) {
             remotosAsignados.forEach { t ->
                 TarjetaViajeConductor(
-                    id = t.id,
-                    pasajero = t.pasajero,
-                    origen = t.origen.direccion,
-                    latOrigen = t.origen.latitud,
-                    lngOrigen = t.origen.longitud,
-                    destino = t.destino.direccion,
-                    latDestino = t.destino.latitud,
-                    lngDestino = t.destino.longitud,
-                    estado = t.estado,
+                    pasajero = t.resumenPasajeros,
+                    origen = t.origen?.direccionSegura ?: "Origen",
+                    latOrigen = t.origen?.latitud,
+                    lngOrigen = t.origen?.longitud,
+                    destino = t.destino?.direccionSegura ?: "Destino",
+                    latDestino = t.destino?.latitud,
+                    lngDestino = t.destino?.longitud,
+                    estado = t.estadoSeguro,
                     numeroVuelo = t.numeroVuelo,
                     onCambiarEstado = { nuevoEstado, motivo ->
                         viajeViewModel.cambiarEstado(t.id, nuevoEstado, motivo)
@@ -146,7 +144,6 @@ fun ConductorScreen(
         } else {
             localesAsignados.forEach { v ->
                 TarjetaViajeConductor(
-                    id = v.id,
                     pasajero = v.pasajero,
                     origen = v.origen,
                     latOrigen = v.latitudOrigen,
@@ -176,7 +173,6 @@ fun ConductorScreen(
 
 @Composable
 private fun TarjetaViajeConductor(
-    id: Long,
     pasajero: String,
     origen: String,
     latOrigen: Double?,
@@ -205,7 +201,7 @@ private fun TarjetaViajeConductor(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(text = "$origen → $destino", fontWeight = FontWeight.Bold)
-            Text(text = "Pasajero: $pasajero")
+            Text(text = "Pasajeros: $pasajero")
             if (!numeroVuelo.isNullOrBlank()) Text(text = "Vuelo: $numeroVuelo")
             Text(text = "Estado: $estado", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
 
@@ -333,8 +329,12 @@ private fun abrirRutaNavegacion(
 
     try {
         context.startActivity(intentWaze)
-    } catch (e: ActivityNotFoundException) {
-        val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving")
-        context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
+    } catch (_: ActivityNotFoundException) {
+        try {
+            val uriMaps = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving")
+            context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
+        } catch (_: ActivityNotFoundException) {
+            onAviso("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
+        }
     }
 }

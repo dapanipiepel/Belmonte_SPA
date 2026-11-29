@@ -6,6 +6,7 @@ import android.location.Geocoder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,10 +38,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
-import com.example.proyectobelmonte1.viewmodel.LoginViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -48,22 +53,37 @@ import kotlin.coroutines.resume
 fun SolicitanteScreen(
     navController: NavController,
     viajeViewModel: ViajeViewModel = viewModel(),
-    authViewModel: AuthViewModel = viewModel(),
-    loginViewModel: LoginViewModel = viewModel()
+    authViewModel: AuthViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var pasajero by rememberSaveable { mutableStateOf("") }
+    var pasajeroIdsInput by rememberSaveable { mutableStateOf("") }
+    var busquedaPasajero by rememberSaveable { mutableStateOf("") }
     var fecha by rememberSaveable { mutableStateOf("") }
     var hora by rememberSaveable { mutableStateOf("") }
+    var duracionMinutos by rememberSaveable { mutableStateOf("60") }
+    var comunaOrigenIdInput by rememberSaveable { mutableStateOf("") }
     var origen by rememberSaveable { mutableStateOf("") }
+    var comunaDestinoIdInput by rememberSaveable { mutableStateOf("") }
     var destino by rememberSaveable { mutableStateOf("") }
     var numeroVuelo by rememberSaveable { mutableStateOf("") }
     var mensajeLocal by rememberSaveable { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()
+        viajeViewModel.cargarComunas()
+    }
+
+    LaunchedEffect(viajeViewModel.comunas) {
+        if (comunaOrigenIdInput.isBlank() && viajeViewModel.comunas.isNotEmpty()) {
+            comunaOrigenIdInput = viajeViewModel.comunas.first().idComuna.toString()
+        }
+        if (comunaDestinoIdInput.isBlank() && viajeViewModel.comunas.size >= 2) {
+            comunaDestinoIdInput = viajeViewModel.comunas[1].idComuna.toString()
+        } else if (comunaDestinoIdInput.isBlank() && viajeViewModel.comunas.isNotEmpty()) {
+            comunaDestinoIdInput = viajeViewModel.comunas.first().idComuna.toString()
+        }
     }
 
     Column(
@@ -91,9 +111,10 @@ fun SolicitanteScreen(
 
         Button(
             onClick = {
-                loginViewModel.cerrarSesion {
+                viajeViewModel.limpiarEstado()
+                authViewModel.cerrarSesion {
                     navController.navigate(Routes.LOGIN) {
-                        popUpTo(Routes.SOLICITANTE) { inclusive = true }
+                        popUpTo(0) { inclusive = true }
                         launchSingleTop = true
                     }
                 }
@@ -118,14 +139,49 @@ fun SolicitanteScreen(
             ) {
 
                 Text(
-                    text = "Datos del pasajero",
+                    text = "Pasajeros (IDs registrados)",
                     style = MaterialTheme.typography.titleMedium
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = busquedaPasajero,
+                        onValueChange = { busquedaPasajero = it },
+                        label = { Text("Buscar pasajero por nombre") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedButton(
+                        onClick = { viajeViewModel.buscarPasajeros("NOMBRE", busquedaPasajero) }
+                    ) {
+                        Text("Buscar")
+                    }
+                }
+
+                if (viajeViewModel.pasajerosEncontrados.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        viajeViewModel.pasajerosEncontrados.take(5).forEach { p ->
+                            OutlinedButton(
+                                onClick = {
+                                    val actuales = parsearIds(pasajeroIdsInput).toMutableSet()
+                                    actuales.add(p.idPasajero)
+                                    pasajeroIdsInput = actuales.joinToString(",")
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("+ #${p.idPasajero} ${p.nombreCompleto.orEmpty()} (${p.empresa.orEmpty()})")
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
-                    value = pasajero,
-                    onValueChange = { pasajero = it },
-                    label = { Text("Nombre del pasajero") },
+                    value = pasajeroIdsInput,
+                    onValueChange = { pasajeroIdsInput = it },
+                    label = { Text("IDs de pasajeros (ej.: 1, 2)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -138,13 +194,25 @@ fun SolicitanteScreen(
                     singleLine = true
                 )
 
-                OutlinedTextField(
-                    value = hora,
-                    onValueChange = { hora = it },
-                    label = { Text("Hora (HH:MM)") },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = hora,
+                        onValueChange = { hora = it },
+                        label = { Text("Hora (HH:MM)") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = duracionMinutos,
+                        onValueChange = { duracionMinutos = it },
+                        label = { Text("Duración (min)") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -153,11 +221,35 @@ fun SolicitanteScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
 
+                if (viajeViewModel.comunas.isNotEmpty()) {
+                    Text(
+                        text = "Comunas cargadas: ${viajeViewModel.comunas.size} (ej.: ${viajeViewModel.comunas.take(3).joinToString { "${it.idComuna}=${it.nombreComuna}" }})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedTextField(
+                    value = comunaOrigenIdInput,
+                    onValueChange = { comunaOrigenIdInput = it },
+                    label = { Text("ID Comuna de origen") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
                 OutlinedTextField(
                     value = origen,
                     onValueChange = { origen = it },
                     label = { Text("Dirección de origen") },
                     placeholder = { Text("Ej.: Av. Providencia 1234, Santiago") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+
+                OutlinedTextField(
+                    value = comunaDestinoIdInput,
+                    onValueChange = { comunaDestinoIdInput = it },
+                    label = { Text("ID Comuna de destino") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
@@ -181,35 +273,50 @@ fun SolicitanteScreen(
 
                 Button(
                     onClick = {
-                        if (pasajero.isBlank() || fecha.isBlank() || hora.isBlank() || origen.isBlank() || destino.isBlank()) {
-                            mensajeLocal = "Completa los campos obligatorios."
-                        } else {
-                            scope.launch {
-                                mensajeLocal = "Buscando coordenadas opcionales..."
-                                val coordsOrigen = buscarCoordenadas(context, origen.trim())
-                                val coordsDestino = buscarCoordenadas(context, destino.trim())
-                                val fechaHoraIso = "${fecha.trim()}T${hora.trim()}:00"
+                        val ids = parsearIds(pasajeroIdsInput)
+                        val cOrigen = comunaOrigenIdInput.trim().toLongOrNull()
+                        val cDestino = comunaDestinoIdInput.trim().toLongOrNull()
+                        val minutos = duracionMinutos.trim().toLongOrNull()?.takeIf { it > 0 } ?: 60L
+                        val fechasIso = construirFechasIsoConOffset(fecha.trim(), hora.trim(), minutos)
 
-                                viajeViewModel.crearTraslado(
-                                    pasajero = pasajero.trim(),
-                                    origenDireccion = origen.trim(),
-                                    latOrigen = coordsOrigen?.first,
-                                    lngOrigen = coordsOrigen?.second,
-                                    destinoDireccion = destino.trim(),
-                                    latDestino = coordsDestino?.first,
-                                    lngDestino = coordsDestino?.second,
-                                    fechaHoraViaje = fechaHoraIso,
-                                    numeroVuelo = numeroVuelo.trim().ifBlank { null },
-                                    onSuccess = {
-                                        pasajero = ""
-                                        fecha = ""
-                                        hora = ""
-                                        origen = ""
-                                        destino = ""
-                                        numeroVuelo = ""
-                                        mensajeLocal = ""
-                                    }
-                                )
+                        when {
+                            ids.isEmpty() -> mensajeLocal = "Indica al menos un ID de pasajero válido."
+                            cOrigen == null || cOrigen <= 0 || cDestino == null || cDestino <= 0 ->
+                                mensajeLocal = "Indica IDs de comuna válidos para origen y destino."
+                            origen.isBlank() || destino.isBlank() ->
+                                mensajeLocal = "Completa las direcciones de origen y destino."
+                            fechasIso == null ->
+                                mensajeLocal = "Formato inválido. Usa Fecha AAAA-MM-DD y Hora HH:MM."
+                            else -> {
+                                scope.launch {
+                                    mensajeLocal = "Buscando coordenadas opcionales..."
+                                    val coordsOrigen = buscarCoordenadas(context, origen.trim())
+                                    val coordsDestino = buscarCoordenadas(context, destino.trim())
+
+                                    viajeViewModel.crearTraslado(
+                                        comunaOrigenId = cOrigen,
+                                        origenDireccion = origen.trim(),
+                                        latOrigen = coordsOrigen?.first,
+                                        lngOrigen = coordsOrigen?.second,
+                                        comunaDestinoId = cDestino,
+                                        destinoDireccion = destino.trim(),
+                                        latDestino = coordsDestino?.first,
+                                        lngDestino = coordsDestino?.second,
+                                        fechaHoraViaje = fechasIso.first,
+                                        fechaHoraTerminoEstimado = fechasIso.second,
+                                        pasajeroIds = ids,
+                                        numeroVuelo = numeroVuelo.trim().ifBlank { null },
+                                        onSuccess = {
+                                            pasajeroIdsInput = ""
+                                            fecha = ""
+                                            hora = ""
+                                            origen = ""
+                                            destino = ""
+                                            numeroVuelo = ""
+                                            mensajeLocal = ""
+                                        }
+                                    )
+                                }
                             }
                         }
                     },
@@ -241,11 +348,7 @@ fun SolicitanteScreen(
             color = MaterialTheme.colorScheme.onBackground
         )
 
-        val lista = if (viajeViewModel.traslados.isNotEmpty()) {
-            viajeViewModel.traslados
-        } else {
-            emptyList()
-        }
+        val lista = viajeViewModel.traslados
 
         if (lista.isEmpty() && viajeViewModel.viajesLocales.isEmpty()) {
             Text(
@@ -263,12 +366,16 @@ fun SolicitanteScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${t.origen.direccion} → ${t.destino.direccion}",
+                            text = "${t.origen?.direccionSegura ?: "Origen"} → ${t.destino?.direccionSegura ?: "Destino"}",
                             fontWeight = FontWeight.Bold
                         )
-                        Text(text = "Pasajero: ${t.pasajero}")
-                        Text(text = "Fecha/Hora: ${t.fechaHoraViaje}")
-                        Text(text = "Estado: ${t.estado}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(text = "Pasajeros: ${t.resumenPasajeros}")
+                        Text(text = "Fecha/Hora: ${t.fechaHoraViaje.orEmpty()}")
+                        Text(
+                            text = "Estado: ${t.estadoSeguro}",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
 
                         OutlinedButton(
                             onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
@@ -293,9 +400,13 @@ fun SolicitanteScreen(
                             text = "${v.origen} → ${v.destino}",
                             fontWeight = FontWeight.Bold
                         )
-                        Text(text = "Pasajero: ${v.pasajero}")
+                        Text(text = "Pasajeros: ${v.pasajero}")
                         Text(text = "Fecha: ${v.fecha} ${v.hora}")
-                        Text(text = "Estado: ${v.estado}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Estado: ${v.estado}",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
 
                         OutlinedButton(
                             onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${v.id}") },
@@ -307,6 +418,34 @@ fun SolicitanteScreen(
                 }
             }
         }
+    }
+}
+
+private fun parsearIds(raw: String): List<Long> {
+    return raw.split(",", ";", " ")
+        .mapNotNull { it.trim().toLongOrNull() }
+        .filter { it > 0 }
+        .distinct()
+}
+
+private fun construirFechasIsoConOffset(
+    fecha: String,
+    hora: String,
+    duracionMinutos: Long
+): Pair<String, String>? {
+    return try {
+        val localDate = LocalDate.parse(fecha)
+        val localTime = LocalTime.parse(hora)
+        val inicio = LocalDateTime.of(localDate, localTime)
+            .atZone(ZoneId.systemDefault())
+            .toOffsetDateTime()
+        val termino = inicio.plusMinutes(duracionMinutos)
+        Pair(
+            inicio.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+            termino.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
+        )
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -341,7 +480,7 @@ private suspend fun buscarCoordenadas(
                 val list = geocoder.getFromLocationName(direccion, 1)
                 list?.firstOrNull()?.let { Pair(it.latitude, it.longitude) }
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }

@@ -1,46 +1,53 @@
 package com.example.proyectobelmonte1.data.remote.dto
 
-data class VehiculoDto(
-    val id: Long,
-    val patente: String,
-    val tipo: String? = null,
-    val marca: String? = null,
-    val modelo: String? = null,
-    val anio: Int? = null,
-    val capacidadPasajeros: Int? = null,
-    val activo: Boolean = true,
-    val conductorAsignadoId: Long? = null,
-    val conductorAsignadoNombre: String? = null
+import com.google.gson.annotations.SerializedName
+
+data class VehiculoResponse(
+    @SerializedName("id") val id: Long,
+    @SerializedName("tipoId") val tipoId: Long? = null,
+    @SerializedName("tipo") val tipo: String? = null,
+    @SerializedName("marcaId") val marcaId: Long? = null,
+    @SerializedName("marca") val marca: String? = null,
+    @SerializedName("modeloId") val modeloId: Long? = null,
+    @SerializedName("modelo") val modelo: String? = null,
+    @SerializedName("patente") val patente: String? = null,
+    @SerializedName("anio") val anio: Int? = null,
+    @SerializedName("color") val color: String? = null,
+    @SerializedName("capacidadPasajeros") val capacidadPasajeros: Int? = null,
+    @SerializedName("activo") val activo: Boolean = true
 )
 
-data class CrearVehiculoRequest(
-    val patente: String,
-    val tipoId: Long? = null,
-    val marcaId: Long? = null,
-    val modeloId: Long? = null,
-    val tipo: String? = null,
-    val marca: String? = null,
-    val modelo: String? = null,
-    val anio: Int? = null,
-    val capacidadPasajeros: Int? = null
+typealias VehiculoDto = VehiculoResponse
+
+data class VehiculoRequest(
+    @SerializedName("tipoId") val tipoId: Long,
+    @SerializedName("modeloId") val modeloId: Long,
+    @SerializedName("patente") val patente: String,
+    @SerializedName("anio") val anio: Int,
+    @SerializedName("color") val color: String? = null,
+    @SerializedName("capacidadPasajeros") val capacidadPasajeros: Int,
+    @SerializedName("activo") val activo: Boolean? = null
 )
+
+typealias CrearVehiculoRequest = VehiculoRequest
 
 data class CambiarEstadoRequest(
-    val activo: Boolean
+    @SerializedName("activo") val activo: Boolean
 )
 
 data class TipoVehiculoDto(
-    val id: Long,
-    val nombre: String
+    @SerializedName("id") val id: Long,
+    @SerializedName("codigo") val codigo: String? = null,
+    @SerializedName("descripcion") val descripcion: String? = null
 )
 
 data class MarcaVehiculoDto(
-    val id: Long,
-    val nombre: String
+    @SerializedName("id") val id: Long,
+    @SerializedName("nombre") val nombre: String? = null
 )
 
 data class ModeloVehiculoDto(
-    val id: Long,
-    val nombre: String,
-    val marcaId: Long? = null
+    @SerializedName("id") val id: Long,
+    @SerializedName("marcaId") val marcaId: Long? = null,
+    @SerializedName("nombre") val nombre: String? = null
 )

@@ -6,17 +6,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.proyectobelmonte1.data.AuthRepository
+import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.local.AppDatabase
-import com.example.proyectobelmonte1.model.RolUsuario
-import com.example.proyectobelmonte1.model.Sesion
-import com.example.proyectobelmonte1.model.Usuario
+import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.data.session.SessionManager
+import com.example.proyectobelmonte1.data.session.UserSession
 import kotlinx.coroutines.launch
 
 class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val sesionDao = AppDatabase
-        .getDatabase(application)
-        .sesionDao()
+    private val sessionManager = SessionManager.getInstance(application)
+    private val sesionDao = AppDatabase.getDatabase(application).sesionDao()
+
+    private fun obtenerAuthRepository(): AuthRepository? = try {
+        AuthRepository(RetrofitClient.apiService, sessionManager)
+    } catch (_: Exception) {
+        null
+    }
 
     var correo by mutableStateOf("")
         private set
@@ -24,100 +31,101 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
     var contrasena by mutableStateOf("")
         private set
 
-    var textoVisible by mutableStateOf(false)
+    var cargando by mutableStateOf(false)
         private set
 
-    var usuarioAutenticado by mutableStateOf<Usuario?>(null)
+    var errorMensaje by mutableStateOf<String?>(null)
+        private set
+
+    var sesionAutenticada by mutableStateOf<UserSession?>(null)
         private set
 
     fun actualizarCorreo(nuevoCorreo: String) {
         correo = nuevoCorreo
+        if (errorMensaje != null) errorMensaje = null
     }
 
     fun actualizarContrasena(nuevaContrasena: String) {
         contrasena = nuevaContrasena
+        if (errorMensaje != null) errorMensaje = null
     }
 
-    fun validarCredenciales(): Boolean {
-        val usuariosPrueba = listOf(
-            Usuario(
-                correo = "admin@belmonte.cl",
-                contrasena = "123456",
-                rol = RolUsuario.ADMINISTRADOR
-            ),
-            Usuario(
-                correo = "solicitante@belmonte.cl",
-                contrasena = "123456",
-                rol = RolUsuario.SOLICITANTE
-            ),
-            Usuario(
-                correo = "conductor@belmonte.cl",
-                contrasena = "123456",
-                rol = RolUsuario.CONDUCTOR
-            )
-        )
-
-        val usuarioEncontrado = usuariosPrueba.find { usuario ->
-            usuario.correo == correo.trim() && usuario.contrasena == contrasena
+    fun iniciarSesion(onExito: (UserSession) -> Unit) {
+        val emailLimpio = correo.trim()
+        if (emailLimpio.isBlank() || contrasena.isBlank()) {
+            errorMensaje = "Ingresa tu correo y contraseña."
+            return
         }
 
-        usuarioAutenticado = usuarioEncontrado
-
-        val credencialesValidas = usuarioEncontrado != null
-        textoVisible = !credencialesValidas
-
-        return credencialesValidas
-    }
-
-    fun guardarSesion(onGuardada: () -> Unit) {
-        val usuario = usuarioAutenticado ?: return
-
-        viewModelScope.launch {
-            sesionDao.guardarSesion(
-                Sesion(
-                    correo = usuario.correo,
-                    rol = usuario.rol.name
-                )
-            )
-
-            onGuardada()
+        val repo = obtenerAuthRepository()
+        if (repo == null) {
+            errorMensaje = "Cliente de red no inicializado."
+            return
         }
-    }
 
-    fun recuperarSesion(onRecuperada: (Usuario?) -> Unit) {
         viewModelScope.launch {
-            val sesionGuardada = try {
-                sesionDao.obtenerSesion()
-            } catch (e: Exception) {
-                null
-            }
-
-            val usuario = try {
-                sesionGuardada?.let { sesion ->
-                    Usuario(
-                        correo = sesion.correo,
-                        contrasena = "",
-                        rol = RolUsuario.valueOf(sesion.rol)
-                    )
+            cargando = true
+            errorMensaje = null
+            when (val res = repo.login(emailLimpio, contrasena)) {
+                is Resultado.Exito -> {
+                    sesionAutenticada = res.datos
+                    contrasena = ""
+                    cargando = false
+                    onExito(res.datos)
                 }
-            } catch (e: Exception) {
-                null
+                is Resultado.ErrorNegocio -> {
+                    errorMensaje = res.mensaje
+                    cargando = false
+                }
+                is Resultado.ErrorRed -> {
+                    errorMensaje = res.mensaje
+                    cargando = false
+                }
+                is Resultado.OperacionPendiente -> {
+                    errorMensaje = res.mensaje
+                    cargando = false
+                }
+                is Resultado.ResultadoIncierto -> {
+                    errorMensaje = res.mensaje
+                    cargando = false
+                }
             }
+        }
+    }
 
-            usuarioAutenticado = usuario
-            onRecuperada(usuario)
+    fun recuperarSesion(onRecuperada: (UserSession?) -> Unit) {
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session != null && session.esActiva) {
+                sesionAutenticada = session
+                onRecuperada(session)
+            } else {
+                if (session != null) {
+                    sessionManager.cerrarSesion()
+                }
+                sesionAutenticada = null
+                onRecuperada(null)
+            }
         }
     }
 
     fun cerrarSesion(onCerrada: () -> Unit) {
         viewModelScope.launch {
-            sesionDao.cerrarSesion()
-
-            usuarioAutenticado = null
+            try {
+                val repo = obtenerAuthRepository()
+                if (repo != null) {
+                    repo.logout()
+                } else {
+                    sessionManager.cerrarSesion()
+                }
+                sesionDao.cerrarSesion()
+            } catch (_: Exception) {
+                sessionManager.cerrarSesion()
+            }
+            sesionAutenticada = null
             correo = ""
             contrasena = ""
-            textoVisible = false
-
+            errorMensaje = null
             onCerrada()
         }
     }

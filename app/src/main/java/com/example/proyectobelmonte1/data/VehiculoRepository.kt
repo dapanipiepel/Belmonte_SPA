@@ -1,44 +1,48 @@
 package com.example.proyectobelmonte1.data
 
+import com.example.proyectobelmonte1.data.remote.ApiErrorParser
+import com.example.proyectobelmonte1.data.remote.IdempotencyKeyStore
 import com.example.proyectobelmonte1.data.remote.api.ApiService
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoRequest
-import com.example.proyectobelmonte1.data.remote.dto.CrearVehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
-import com.example.proyectobelmonte1.data.remote.dto.VehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.google.gson.Gson
 import java.io.IOException
-import java.util.UUID
 
 class VehiculoRepository(
-    private val apiService: ApiService
+    private val apiService: ApiService,
+    private val keyStore: IdempotencyKeyStore = IdempotencyKeyStore(),
+    private val gson: Gson = Gson()
 ) {
 
-    suspend fun obtenerVehiculos(soloActivos: Boolean? = null): Resultado<List<VehiculoDto>> {
+    suspend fun obtenerVehiculos(soloActivos: Boolean? = null): Resultado<List<VehiculoResponse>> {
         return try {
             val response = apiService.obtenerVehiculos(soloActivos)
             if (response.isSuccessful) {
                 Resultado.Exito(response.body() ?: emptyList())
             } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al obtener vehículos")
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
-        } catch (e: IOException) {
-            Resultado.ErrorRed("Sin conexión a internet: ${e.localizedMessage}")
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión a internet al cargar vehículos.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error desconocido")
         }
     }
 
-    suspend fun crearVehiculo(request: CrearVehiculoRequest): Resultado<VehiculoDto> {
+    suspend fun crearVehiculo(request: VehiculoRequest): Resultado<VehiculoResponse> {
         return try {
             val response = apiService.crearVehiculo(request)
             if (response.isSuccessful && response.body() != null) {
                 Resultado.Exito(response.body()!!)
             } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al crear vehículo")
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
-        } catch (e: IOException) {
-            Resultado.ErrorRed("Error de red al crear vehículo")
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Error de red al crear vehículo.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
@@ -47,41 +51,80 @@ class VehiculoRepository(
     suspend fun cambiarEstadoVehiculo(
         vehiculoId: Long,
         activo: Boolean,
-        idempotencyKey: String = UUID.randomUUID().toString()
-    ): Resultado<VehiculoDto> {
+        idempotencyKey: String? = null
+    ): Resultado<VehiculoResponse> {
+        val intentKey = "vehiculo:estado:$vehiculoId:$activo"
+        val clave = idempotencyKey ?: keyStore.getOrCreate(intentKey)
         return try {
             val response = apiService.cambiarEstadoVehiculo(
                 id = vehiculoId,
-                idempotencyKey = idempotencyKey,
+                idempotencyKey = clave,
                 request = CambiarEstadoRequest(activo = activo)
             )
-            if (response.isSuccessful && response.body() != null) {
-                Resultado.Exito(response.body()!!)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al cambiar estado")
+            when {
+                response.isSuccessful && response.body() != null -> {
+                    keyStore.clear(intentKey)
+                    Resultado.Exito(response.body()!!)
+                }
+                response.code() == 503 -> consultarOperacionEstadoVehiculo(clave, intentKey)
+                else -> {
+                    keyStore.clear(intentKey)
+                    Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+                }
             }
-        } catch (e: IOException) {
-            consultarOperacionEstadoVehiculo(idempotencyKey)
+        } catch (_: IOException) {
+            consultarOperacionEstadoVehiculo(clave, intentKey)
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
-    private suspend fun consultarOperacionEstadoVehiculo(clave: String): Resultado<VehiculoDto> {
+    private suspend fun consultarOperacionEstadoVehiculo(
+        clave: String,
+        intentKey: String
+    ): Resultado<VehiculoResponse> {
         return try {
             val response = apiService.consultarEstadoOperacionVehiculo(clave)
-            if (response.isSuccessful && response.body() != null) {
-                val op = response.body()!!
-                if (op.estado == "COMPLETADA") {
-                    Resultado.PendienteConfirmacion
-                } else {
-                    Resultado.ErrorRed("Operación no completada en el servidor (estado: ${op.estado})")
+            if (!response.isSuccessful || response.body() == null) {
+                if (response.code() == 401) {
+                    return Resultado.ErrorNegocio(401, ApiErrorParser.parse(response))
                 }
-            } else {
-                Resultado.ErrorRed("No se pudo verificar la operación idempotente")
+                return Resultado.ResultadoIncierto(
+                    clave,
+                    "No se pudo verificar el cambio de estado del vehículo. Se conservó la clave para reintentar."
+                )
             }
-        } catch (e: Exception) {
-            Resultado.ErrorRed("Fallo de red al verificar idempotencia")
+            val op = response.body()!!
+            when (op.estado?.uppercase()) {
+                "COMPLETADA" -> {
+                    val code = op.codigo ?: 200
+                    keyStore.clear(intentKey)
+                    if (code in 200..299 && op.resultado != null && !op.resultado.isJsonNull) {
+                        val dto = gson.fromJson(op.resultado, VehiculoResponse::class.java)
+                        Resultado.Exito(dto)
+                    } else {
+                        Resultado.ErrorNegocio(code, ApiErrorParser.parseJsonElement(code, op.resultado))
+                    }
+                }
+                "PENDIENTE" -> Resultado.OperacionPendiente(
+                    clave,
+                    "El cambio de estado del vehículo sigue pendiente en el servidor."
+                )
+                else -> Resultado.ResultadoIncierto(
+                    clave,
+                    "Estado NO_DISPONIBLE al verificar vehículo: no demuestra fracaso. Verifica el listado antes de reintentar."
+                )
+            }
+        } catch (_: IOException) {
+            Resultado.ResultadoIncierto(
+                clave,
+                "Fallo de red al verificar el estado del vehículo. Se conservó la clave para reintentar."
+            )
+        } catch (_: Exception) {
+            Resultado.ResultadoIncierto(
+                clave,
+                "No se pudo interpretar el estado de la operación del vehículo."
+            )
         }
     }
 
@@ -89,9 +132,11 @@ class VehiculoRepository(
         return try {
             val resp = apiService.obtenerTiposVehiculo()
             if (resp.isSuccessful) Resultado.Exito(resp.body() ?: emptyList())
-            else Resultado.ErrorNegocio(resp.code(), resp.message())
+            else Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar tipos de vehículo.")
         } catch (e: Exception) {
-            Resultado.ErrorRed(e.localizedMessage ?: "Error de red")
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
@@ -99,19 +144,32 @@ class VehiculoRepository(
         return try {
             val resp = apiService.obtenerMarcasVehiculo()
             if (resp.isSuccessful) Resultado.Exito(resp.body() ?: emptyList())
-            else Resultado.ErrorNegocio(resp.code(), resp.message())
+            else Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar marcas.")
         } catch (e: Exception) {
-            Resultado.ErrorRed(e.localizedMessage ?: "Error de red")
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
+    /**
+     * GET /api/vehiculos/catalogos/modelos no soporta filtro ?marcaId en el backend:
+     * se filtra en cliente si se especifica [marcaId].
+     */
     suspend fun obtenerModelos(marcaId: Long? = null): Resultado<List<ModeloVehiculoDto>> {
         return try {
-            val resp = apiService.obtenerModelosVehiculo(marcaId)
-            if (resp.isSuccessful) Resultado.Exito(resp.body() ?: emptyList())
-            else Resultado.ErrorNegocio(resp.code(), resp.message())
+            val resp = apiService.obtenerModelosVehiculo()
+            if (resp.isSuccessful) {
+                val todos = resp.body() ?: emptyList()
+                val filtrados = if (marcaId != null) todos.filter { it.marcaId == marcaId } else todos
+                Resultado.Exito(filtrados)
+            } else {
+                Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar modelos.")
         } catch (e: Exception) {
-            Resultado.ErrorRed(e.localizedMessage ?: "Error de red")
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 }

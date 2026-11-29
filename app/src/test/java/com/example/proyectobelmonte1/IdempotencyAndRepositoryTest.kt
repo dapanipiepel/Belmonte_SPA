@@ -1,0 +1,261 @@
+package com.example.proyectobelmonte1
+
+import com.example.proyectobelmonte1.data.Resultado
+import com.example.proyectobelmonte1.data.VehiculoRepository
+import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.local.ViajeDao
+import com.example.proyectobelmonte1.data.remote.IdempotencyKeyStore
+import com.example.proyectobelmonte1.data.remote.api.ApiService
+import com.example.proyectobelmonte1.data.remote.dto.ActivarCuentaRequest
+import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
+import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroRequest
+import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroResponse
+import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoRequest
+import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
+import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
+import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
+import com.example.proyectobelmonte1.data.remote.dto.LoginRequest
+import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
+import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
+import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
+import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
+import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionResponse
+import com.example.proyectobelmonte1.data.remote.dto.SesionesResponse
+import com.example.proyectobelmonte1.data.remote.dto.SolicitarRecuperacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionResponseDto
+import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.model.EstadoViaje
+import com.example.proyectobelmonte1.model.Viaje
+import com.google.gson.Gson
+import com.google.gson.JsonParser
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import retrofit2.Response
+import java.io.IOException
+
+class IdempotencyAndRepositoryTest {
+
+    private val gson = Gson()
+
+    @Test
+    fun conservaMismaIdempotencyKeyTras503YNoDisponibleYReintentaConLaMismaClave() = runBlocking {
+        val dao = FakeViajeDao()
+        val keyStore = IdempotencyKeyStore { "clave-fija-1" }
+        val keysEnviadas = mutableListOf<String>()
+        var intento = 0
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun crearTraslado(
+                idempotencyKey: String,
+                request: CrearTrasladoRequest
+            ): Response<TrasladoResponse> {
+                keysEnviadas.add(idempotencyKey)
+                intento++
+                return if (intento == 1) {
+                    Response.error(503, """{"error":"Dependencia no disponible"}""".toResponseBody("application/json".toMediaType()))
+                } else {
+                    Response.success(201, trasladoEjemplo(55L))
+                }
+            }
+
+            override suspend fun consultarOperacionTraslado(
+                tipo: String,
+                clave: String
+            ): Response<OperacionEstadoResponse> {
+                assertEquals("creacion", tipo)
+                assertEquals("clave-fija-1", clave)
+                return Response.success(OperacionEstadoResponse(estado = "NO_DISPONIBLE"))
+            }
+        }
+
+        val repo = ViajeRepository(dao, api, keyStore, gson)
+        val req = crearTrasladoRequestEjemplo()
+
+        val res1 = repo.crearTraslado(req)
+        assertTrue("Ante 503 + NO_DISPONIBLE debe devolver ResultadoIncierto", res1 is Resultado.ResultadoIncierto)
+
+        val res2 = repo.crearTraslado(req)
+        assertTrue(res2 is Resultado.Exito)
+        assertEquals(listOf("clave-fija-1", "clave-fija-1"), keysEnviadas)
+    }
+
+    @Test
+    fun anteIoExceptionConsultaOperacionCompletadaYResuelveExitoOErrorDeNegocio() = runBlocking {
+        val dao = FakeViajeDao()
+        val keyStore = IdempotencyKeyStore { "clave-io-1" }
+
+        val apiCompletadaOk = object : BaseFakeApiService() {
+            override suspend fun asignarTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: AsignarTrasladoRequest
+            ): Response<TrasladoResponse> {
+                throw IOException("Timeout")
+            }
+
+            override suspend fun consultarOperacionTraslado(
+                tipo: String,
+                clave: String
+            ): Response<OperacionEstadoResponse> {
+                assertEquals("asignacion", tipo)
+                assertEquals("clave-io-1", clave)
+                val body = JsonParser.parseString(gson.toJson(trasladoEjemplo(77L)))
+                return Response.success(OperacionEstadoResponse("COMPLETADA", 200, body))
+            }
+        }
+
+        val repoOk = ViajeRepository(dao, apiCompletadaOk, keyStore, gson)
+        val resOk = repoOk.asignarTraslado(77L, 15L, 3L)
+        assertTrue(resOk is Resultado.Exito)
+        assertEquals(77L, (resOk as Resultado.Exito).datos.id)
+
+        val apiCompletada409 = object : BaseFakeApiService() {
+            override suspend fun asignarTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: AsignarTrasladoRequest
+            ): Response<TrasladoResponse> {
+                throw IOException("Timeout")
+            }
+
+            override suspend fun consultarOperacionTraslado(
+                tipo: String,
+                clave: String
+            ): Response<OperacionEstadoResponse> {
+                val err = JsonParser.parseString("""{"error":"Conductor ocupado"}""")
+                return Response.success(OperacionEstadoResponse("COMPLETADA", 409, err))
+            }
+        }
+
+        val repo409 = ViajeRepository(dao, apiCompletada409, IdempotencyKeyStore { "clave-io-2" }, gson)
+        val res409 = repo409.asignarTraslado(77L, 15L, 3L)
+        assertTrue(res409 is Resultado.ErrorNegocio)
+        assertEquals(409, (res409 as Resultado.ErrorNegocio).codigo)
+        assertEquals("Conductor ocupado", res409.mensaje)
+    }
+
+    @Test
+    fun vehiculoRepositoryManejaPendienteEn503YFiltraModelosPorMarcaEnCliente() = runBlocking {
+        val api = object : BaseFakeApiService() {
+            override suspend fun cambiarEstadoVehiculo(
+                id: Long,
+                idempotencyKey: String,
+                request: CambiarEstadoRequest
+            ): Response<VehiculoResponse> {
+                return Response.error(503, """{"error":"Resultado incierto"}""".toResponseBody("application/json".toMediaType()))
+            }
+
+            override suspend fun consultarEstadoOperacionVehiculo(clave: String): Response<OperacionEstadoResponse> {
+                return Response.success(OperacionEstadoResponse(estado = "PENDIENTE"))
+            }
+
+            override suspend fun obtenerModelosVehiculo(): Response<List<ModeloVehiculoDto>> {
+                return Response.success(
+                    listOf(
+                        ModeloVehiculoDto(1L, 10L, "HiAce"),
+                        ModeloVehiculoDto(2L, 20L, "Sprinter")
+                    )
+                )
+            }
+        }
+
+        val repo = VehiculoRepository(api, IdempotencyKeyStore { "clave-veh-1" }, gson)
+        val resEstado = repo.cambiarEstadoVehiculo(5L, false)
+        assertTrue(resEstado is Resultado.OperacionPendiente)
+        assertEquals("clave-veh-1", (resEstado as Resultado.OperacionPendiente).idempotencyKey)
+
+        val resModelos = repo.obtenerModelos(marcaId = 10L)
+        assertTrue(resModelos is Resultado.Exito)
+        assertEquals(1, (resModelos as Resultado.Exito).datos.size)
+        assertEquals("HiAce", resModelos.datos.first().nombre)
+    }
+
+    private fun crearTrasladoRequestEjemplo() = CrearTrasladoRequest(
+        origen = UbicacionRequestDto(15L, "Av. Providencia 1234"),
+        destino = UbicacionRequestDto(22L, "Aeropuerto"),
+        fechaHoraViaje = "2026-10-20T08:30:00-03:00",
+        fechaHoraTerminoEstimado = "2026-10-20T09:30:00-03:00",
+        numeroVuelo = "LA2401",
+        pasajeroIds = listOf(1L)
+    )
+
+    private fun trasladoEjemplo(id: Long) = TrasladoResponse(
+        id = id,
+        solicitanteId = 10L,
+        conductorId = 15L,
+        vehiculoId = 3L,
+        origen = UbicacionResponseDto(1L, 15L, "Av. Providencia 1234", -33.42, -70.61),
+        destino = UbicacionResponseDto(2L, 22L, "Aeropuerto", -33.39, -70.78),
+        fechaHoraViaje = "2026-10-20T08:30:00-03:00",
+        fechaHoraTerminoEstimado = "2026-10-20T09:30:00-03:00",
+        numeroVuelo = "LA2401",
+        pasajeroIds = listOf(1L),
+        estado = "ASIGNADO"
+    )
+
+    private class FakeViajeDao : ViajeDao {
+        private val items = mutableMapOf<Long, Viaje>()
+        override suspend fun insertarViaje(viaje: Viaje): Long { items[viaje.id] = viaje; return viaje.id }
+        override suspend fun insertarViajes(viajes: List<Viaje>) { viajes.forEach { items[it.id] = it } }
+        override suspend fun obtenerViajes(): List<Viaje> = items.values.toList()
+        override suspend fun obtenerViajesPorEstado(estado: EstadoViaje): List<Viaje> = items.values.filter { it.estado == estado }
+        override suspend fun obtenerViajePorId(id: Long): Viaje? = items[id]
+        override suspend fun actualizarViaje(viaje: Viaje) { items[viaje.id] = viaje }
+        override suspend fun eliminarViaje(viaje: Viaje) { items.remove(viaje.id) }
+        override suspend fun eliminarTodosViajes() { items.clear() }
+    }
+
+    private open class BaseFakeApiService : ApiService {
+        override suspend fun login(request: LoginRequest): Response<AuthResponse> = TODO()
+        override suspend fun renovarSesion(): Response<AuthResponse> = TODO()
+        override suspend fun logout(): Response<MensajeResponse> = TODO()
+        override suspend fun obtenerSesionesPropias(): Response<SesionesResponse> = TODO()
+        override suspend fun revocarOtrasSesiones(): Response<RevocarOtrasSesionesResponse> = TODO()
+        override suspend fun revocarSesionPropia(sesionId: String): Response<RevocarSesionResponse> = TODO()
+        override suspend fun activarCuenta(request: ActivarCuentaRequest): Response<MensajeResponse> = TODO()
+        override suspend fun solicitarRecuperacion(request: SolicitarRecuperacionRequest): Response<MensajeResponse> = TODO()
+        override suspend fun cambiarPasswordRecuperacion(request: CambiarPasswordRecuperacionRequest): Response<MensajeResponse> = TODO()
+        override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> = TODO()
+        override suspend fun obtenerComunas(): Response<List<ComunaDto>> = TODO()
+        override suspend fun obtenerEmpresas(q: String?, soloActivas: Boolean?): Response<List<EmpresaResumenDto>> = TODO()
+        override suspend fun crearPasajero(idempotencyKey: String, request: CrearPasajeroRequest): Response<PasajeroDto> = TODO()
+        override suspend fun consultarOperacionPasajero(clave: String): Response<OperacionEstadoResponse> = TODO()
+        override suspend fun buscarPasajeros(request: BusquedaPasajeroRequest): Response<BusquedaPasajeroResponse> = TODO()
+        override suspend fun obtenerVehiculos(soloActivos: Boolean?): Response<List<VehiculoResponse>> = TODO()
+        override suspend fun obtenerVehiculoPorId(id: Long): Response<VehiculoResponse> = TODO()
+        override suspend fun crearVehiculo(request: VehiculoRequest): Response<VehiculoResponse> = TODO()
+        override suspend fun cambiarEstadoVehiculo(id: Long, idempotencyKey: String, request: CambiarEstadoRequest): Response<VehiculoResponse> = TODO()
+        override suspend fun consultarEstadoOperacionVehiculo(clave: String): Response<OperacionEstadoResponse> = TODO()
+        override suspend fun obtenerTiposVehiculo(): Response<List<TipoVehiculoDto>> = TODO()
+        override suspend fun obtenerMarcasVehiculo(): Response<List<MarcaVehiculoDto>> = TODO()
+        override suspend fun obtenerModelosVehiculo(): Response<List<ModeloVehiculoDto>> = TODO()
+        override suspend fun crearTraslado(idempotencyKey: String, request: CrearTrasladoRequest): Response<TrasladoResponse> = TODO()
+        override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> = TODO()
+        override suspend fun obtenerTrasladosPendientes(): Response<List<TrasladoResponse>> = TODO()
+        override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> = TODO()
+        override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> = TODO()
+        override suspend fun asignarTraslado(id: Long, idempotencyKey: String, request: AsignarTrasladoRequest): Response<TrasladoResponse> = TODO()
+        override suspend fun editarRutaTraslado(id: Long, idempotencyKey: String, request: EditarTrasladoRequest): Response<TrasladoResponse> = TODO()
+        override suspend fun cambiarEstadoTraslado(id: Long, idempotencyKey: String, request: CambiarEstadoTrasladoRequest): Response<TrasladoResponse> = TODO()
+        override suspend fun cancelarTraslado(id: Long, idempotencyKey: String, request: CancelarTrasladoRequest): Response<TrasladoResponse> = TODO()
+        override suspend fun consultarOperacionTraslado(tipo: String, clave: String): Response<OperacionEstadoResponse> = TODO()
+    }
+}

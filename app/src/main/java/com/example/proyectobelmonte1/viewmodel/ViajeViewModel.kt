@@ -6,20 +6,25 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
 import com.example.proyectobelmonte1.data.local.AppDatabase
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
-import com.example.proyectobelmonte1.data.remote.dto.CrearVehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
+import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
-import com.example.proyectobelmonte1.data.remote.dto.UbicacionDto
-import com.example.proyectobelmonte1.data.remote.dto.VehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
+import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.model.EstadoViaje
-import com.example.proyectobelmonte1.model.Vehiculo
 import com.example.proyectobelmonte1.model.Viaje
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -28,8 +33,10 @@ import kotlinx.coroutines.launch
 
 class ViajeViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val sessionManager = SessionManager.getInstance(application)
     private val viajeRepository: ViajeRepository
     private val vehiculoRepository: VehiculoRepository?
+    private val catalogoRepository: CatalogoRepository?
 
     private val _notificaciones = MutableSharedFlow<String>()
     val notificaciones: SharedFlow<String> = _notificaciones.asSharedFlow()
@@ -37,23 +44,26 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
         private set
 
+    var trasladoDetalle by mutableStateOf<TrasladoResponse?>(null)
+        private set
+
     var viajesLocales by mutableStateOf<List<Viaje>>(emptyList())
         private set
 
-    var viajes by mutableStateOf<List<Viaje>>(emptyList())
+    var vehiculos by mutableStateOf<List<VehiculoResponse>>(emptyList())
         private set
 
-    var vehiculos by mutableStateOf<List<VehiculoDto>>(emptyList())
+    var comunas by mutableStateOf<List<ComunaDto>>(emptyList())
         private set
 
-    var vehiculosDisponibles by mutableStateOf<List<Vehiculo>>(
-        listOf(
-            Vehiculo(1, "Toyota", "HiAce (VAN)", "AB-123-CD", 12, true),
-            Vehiculo(2, "Hyundai", "H1 (VAN)", "EF-456-GH", 8, true),
-            Vehiculo(3, "Mercedes", "Sprinter (Minibús)", "IJ-789-KL", 19, true),
-            Vehiculo(4, "Chevrolet", "Suburban (SUV)", "MN-012-OP", 6, false)
-        )
-    )
+    var empresas by mutableStateOf<List<EmpresaResumenDto>>(emptyList())
+        private set
+
+    var conductoresActivos by mutableStateOf<List<UsuarioAuthDto>>(emptyList())
+        private set
+
+    var pasajerosEncontrados by mutableStateOf<List<PasajeroDto>>(emptyList())
+        private set
 
     var historial by mutableStateOf<List<HistorialTrasladoDto>>(emptyList())
         private set
@@ -68,55 +78,163 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         val viajeDao = AppDatabase.getDatabase(application).viajeDao()
         val apiService = try {
             RetrofitClient.apiService
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
         viajeRepository = ViajeRepository(viajeDao, apiService)
         vehiculoRepository = apiService?.let { VehiculoRepository(it) }
-
-        cargarDatos()
+        catalogoRepository = apiService?.let { CatalogoRepository(it) }
+        // No disparar cargarDatos() en init: esperar a que exista sesión autenticada.
     }
 
-    fun cargarDatos() {
+    fun limpiarEstado() {
+        traslados = emptyList()
+        trasladoDetalle = null
+        viajesLocales = emptyList()
+        vehiculos = emptyList()
+        comunas = emptyList()
+        empresas = emptyList()
+        conductoresActivos = emptyList()
+        pasajerosEncontrados = emptyList()
+        historial = emptyList()
+        cargando = false
+        mensaje = ""
         viewModelScope.launch {
+            viajeRepository.limpiarCacheLocal()
+        }
+    }
+
+    fun cargarDatos(
+        incluirFlotaInactiva: Boolean = false,
+        cargarConductores: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) {
+                return@launch
+            }
+
             cargando = true
             viajesLocales = viajeRepository.obtenerViajesLocales()
-            viajes = viajesLocales
 
             when (val res = viajeRepository.obtenerTrasladosRemotos()) {
                 is Resultado.Exito -> {
                     traslados = res.datos
                     viajesLocales = viajeRepository.obtenerViajesLocales()
-                    viajes = viajesLocales
                 }
                 is Resultado.ErrorRed -> {
                     mensaje = res.mensaje
                     viajesLocales = viajeRepository.obtenerViajesLocales()
-                    viajes = viajesLocales
                 }
                 is Resultado.ErrorNegocio -> {
-                    mensaje = "Error servidor (${res.codigo}): ${res.mensaje}"
+                    if (!res.sesionExpirada) {
+                        mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                    }
                 }
-                Resultado.PendienteConfirmacion -> {
-                    mensaje = "Operación previa en proceso de confirmación"
-                }
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
 
-            cargarVehiculos()
+            cargarVehiculos(soloActivos = !incluirFlotaInactiva)
+            if (cargarConductores) {
+                cargarConductoresActivos()
+            }
             cargando = false
         }
     }
 
-    fun cargarVehiculos() {
+    fun cargarVehiculos(soloActivos: Boolean? = true) {
         viewModelScope.launch {
             vehiculoRepository?.let { repo ->
-                when (val res = repo.obtenerVehiculos()) {
+                when (val res = repo.obtenerVehiculos(soloActivos)) {
                     is Resultado.Exito -> vehiculos = res.datos
-                    is Resultado.ErrorRed -> mensaje = "Error de red al cargar vehículos"
-                    is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                    Resultado.PendienteConfirmacion -> {}
+                    is Resultado.ErrorRed -> mensaje = res.mensaje
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
                 }
             }
+        }
+    }
+
+    fun cargarComunas() {
+        viewModelScope.launch {
+            catalogoRepository?.let { repo ->
+                when (val res = repo.obtenerComunas()) {
+                    is Resultado.Exito -> comunas = res.datos
+                    is Resultado.ErrorRed -> mensaje = res.mensaje
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                }
+            }
+        }
+    }
+
+    fun cargarEmpresas(soloActivas: Boolean? = true) {
+        viewModelScope.launch {
+            catalogoRepository?.let { repo ->
+                when (val res = repo.obtenerEmpresas(soloActivas = soloActivas)) {
+                    is Resultado.Exito -> empresas = res.datos
+                    is Resultado.ErrorRed -> mensaje = res.mensaje
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                }
+            }
+        }
+    }
+
+    fun cargarConductoresActivos() {
+        viewModelScope.launch {
+            catalogoRepository?.let { repo ->
+                when (val res = repo.obtenerConductoresActivos()) {
+                    is Resultado.Exito -> conductoresActivos = res.datos
+                    is Resultado.ErrorRed -> mensaje = res.mensaje
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                }
+            }
+        }
+    }
+
+    fun buscarPasajeros(campo: String = "NOMBRE", texto: String) {
+        if (texto.isBlank()) {
+            pasajerosEncontrados = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            catalogoRepository?.let { repo ->
+                when (val res = repo.buscarPasajeros(campo = campo, texto = texto)) {
+                    is Resultado.Exito -> pasajerosEncontrados = res.datos.pasajeros ?: emptyList()
+                    is Resultado.ErrorRed -> mensaje = res.mensaje
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+                }
+            }
+        }
+    }
+
+    fun cargarDetalle(trasladoId: Long) {
+        viewModelScope.launch {
+            cargando = true
+            when (val res = viajeRepository.obtenerTrasladoPorId(trasladoId)) {
+                is Resultado.Exito -> trasladoDetalle = res.datos
+                is Resultado.ErrorRed -> mensaje = res.mensaje
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
+            }
+            when (val hist = viajeRepository.obtenerHistorial(trasladoId)) {
+                is Resultado.Exito -> historial = hist.datos
+                is Resultado.ErrorRed -> mensaje = hist.mensaje
+                is Resultado.ErrorNegocio -> if (!hist.sesionExpirada) mensaje = hist.mensaje
+                is Resultado.OperacionPendiente -> mensaje = hist.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = hist.mensaje
+            }
+            cargando = false
         }
     }
 
@@ -126,43 +244,59 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = viajeRepository.obtenerHistorial(trasladoId)) {
                 is Resultado.Exito -> historial = res.datos
                 is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                Resultado.PendienteConfirmacion -> {}
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = res.mensaje
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
     }
 
     fun crearTraslado(
-        pasajero: String,
+        comunaOrigenId: Long,
         origenDireccion: String,
         latOrigen: Double?,
         lngOrigen: Double?,
+        comunaDestinoId: Long,
         destinoDireccion: String,
         latDestino: Double?,
         lngDestino: Double?,
         fechaHoraViaje: String,
+        fechaHoraTerminoEstimado: String,
+        pasajeroIds: List<Long>,
         numeroVuelo: String? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             cargando = true
             val req = CrearTrasladoRequest(
-                pasajero = pasajero,
-                origen = UbicacionDto(direccion = origenDireccion, latitud = latOrigen, longitud = lngOrigen),
-                destino = UbicacionDto(direccion = destinoDireccion, latitud = latDestino, longitud = lngDestino),
+                origen = UbicacionRequestDto(
+                    comunaId = comunaOrigenId,
+                    direccion = origenDireccion,
+                    latitud = if (latOrigen != null && lngOrigen != null) latOrigen else null,
+                    longitud = if (latOrigen != null && lngOrigen != null) lngOrigen else null
+                ),
+                destino = UbicacionRequestDto(
+                    comunaId = comunaDestinoId,
+                    direccion = destinoDireccion,
+                    latitud = if (latDestino != null && lngDestino != null) latDestino else null,
+                    longitud = if (latDestino != null && lngDestino != null) lngDestino else null
+                ),
                 fechaHoraViaje = fechaHoraViaje,
-                numeroVuelo = numeroVuelo
+                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
+                pasajeroIds = pasajeroIds.distinct()
             )
             when (val res = viajeRepository.crearTraslado(req)) {
                 is Resultado.Exito -> {
-                    mensaje = "Traslado creado exitosamente"
+                    mensaje = "Traslado creado exitosamente (#${res.datos.id})"
                     cargarDatos()
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> mensaje = "Error (${res.codigo}): ${res.mensaje}"
-                Resultado.PendienteConfirmacion -> mensaje = "Creación registrada, pendiente confirmación."
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
@@ -171,7 +305,7 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     fun asignarConductor(
         trasladoId: Long,
         conductorId: Long,
-        vehiculoId: Long? = null,
+        vehiculoId: Long,
         motivo: String? = null,
         onSuccess: () -> Unit = {}
     ) {
@@ -180,39 +314,25 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             when (val res = viajeRepository.asignarTraslado(trasladoId, conductorId, vehiculoId, motivo)) {
                 is Resultado.Exito -> {
                     mensaje = "Traslado asignado correctamente"
-                    cargarDatos()
+                    cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                Resultado.PendienteConfirmacion -> mensaje = "Asignación enviada, confirmando red."
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
     }
 
-    fun asignarConductor(
-        viaje: Viaje,
-        conductor: String,
-        vehiculo: Vehiculo
-    ) {
-        viewModelScope.launch {
-            val viajeActualizado = viaje.copy(
-                conductor = conductor,
-                vehiculoId = vehiculo.id,
-                estado = EstadoViaje.ASIGNADO
-            )
-            viajeRepository.guardarViajeLocal(viajeActualizado)
-            cargarDatos()
-            _notificaciones.emit("Viaje asignado a $conductor")
-        }
-    }
-
     fun editarRuta(
         trasladoId: Long,
-        origen: UbicacionDto?,
-        destino: UbicacionDto?,
-        fechaHoraViaje: String?,
+        origen: UbicacionRequestDto,
+        destino: UbicacionRequestDto,
+        fechaHoraViaje: String,
+        fechaHoraTerminoEstimado: String,
+        numeroVuelo: String? = null,
         motivo: String? = null,
         onSuccess: () -> Unit = {}
     ) {
@@ -222,17 +342,20 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                 origen = origen,
                 destino = destino,
                 fechaHoraViaje = fechaHoraViaje,
-                motivo = motivo
+                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
+                motivo = motivo?.trim()?.ifBlank { null }
             )
             when (val res = viajeRepository.editarRuta(trasladoId, req)) {
                 is Resultado.Exito -> {
                     mensaje = "Ruta editada correctamente"
-                    cargarDatos()
+                    cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> mensaje = res.mensaje
-                is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                Resultado.PendienteConfirmacion -> mensaje = "Edición enviada, confirmando red."
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
@@ -253,17 +376,14 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> {
-                    mensaje = "Se requiere conexión a internet para cambiar el estado de un viaje: ${res.mensaje}"
+                    mensaje = "Se requiere conexión a internet para cambiar el estado: ${res.mensaje}"
                 }
-                is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                Resultado.PendienteConfirmacion -> mensaje = "Cambio de estado en proceso."
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
-    }
-
-    fun actualizarEstado(viaje: Viaje, nuevoEstado: EstadoViaje) {
-        cambiarEstado(viaje.id, nuevoEstado)
     }
 
     fun cancelarTraslado(
@@ -280,8 +400,9 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> mensaje = "Se requiere conexión a internet para cancelar el traslado."
-                is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                Resultado.PendienteConfirmacion -> mensaje = "Cancelación registrada, confirmando red."
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                is Resultado.ResultadoIncierto -> mensaje = res.mensaje
             }
             cargando = false
         }
@@ -296,56 +417,71 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
                 when (val res = repo.cambiarEstadoVehiculo(vehiculoId, activo)) {
                     is Resultado.Exito -> {
                         mensaje = "Vehículo ${if (activo) "activado" else "desactivado"}"
-                        cargarVehiculos()
+                        cargarVehiculos(soloActivos = false)
                     }
                     is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                    Resultado.PendienteConfirmacion -> mensaje = "Cambio de estado de vehículo pendiente."
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
                 }
             }
         }
     }
 
     fun crearVehiculo(
+        tipoId: Long,
+        modeloId: Long,
         patente: String,
-        marca: String,
-        modelo: String,
-        tipo: String,
-        capacidad: Int,
+        anio: Int,
+        color: String?,
+        capacidadPasajeros: Int,
+        activo: Boolean = true,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             vehiculoRepository?.let { repo ->
-                val req = CrearVehiculoRequest(
-                    patente = patente,
-                    marca = marca,
-                    modelo = modelo,
-                    tipo = tipo,
-                    capacidadPasajeros = capacidad
+                val req = VehiculoRequest(
+                    tipoId = tipoId,
+                    modeloId = modeloId,
+                    patente = patente.trim().uppercase(),
+                    anio = anio,
+                    color = color?.trim()?.ifBlank { null },
+                    capacidadPasajeros = capacidadPasajeros,
+                    activo = activo
                 )
                 when (val res = repo.crearVehiculo(req)) {
                     is Resultado.Exito -> {
                         mensaje = "Vehículo creado con éxito"
-                        cargarVehiculos()
+                        cargarVehiculos(soloActivos = false)
                         onSuccess()
                     }
                     is Resultado.ErrorRed -> mensaje = res.mensaje
-                    is Resultado.ErrorNegocio -> mensaje = res.mensaje
-                    Resultado.PendienteConfirmacion -> {}
+                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) mensaje = "Error (${res.codigo}): ${res.mensaje}"
+                    is Resultado.OperacionPendiente -> mensaje = res.mensaje
+                    is Resultado.ResultadoIncierto -> mensaje = res.mensaje
                 }
             }
         }
     }
 
-    fun insertarViaje(viaje: Viaje) {
-        viewModelScope.launch {
-            viajeRepository.guardarViajeLocal(viaje)
-            cargarDatos()
-            mensaje = "Viaje guardado correctamente"
-        }
+    fun nombreComuna(comunaId: Long?): String? {
+        if (comunaId == null) return null
+        return comunas.find { it.idComuna == comunaId }?.nombreComuna
     }
 
-    fun obtenerVehiculo(id: Long?): Vehiculo? {
-        return vehiculosDisponibles.find { it.id == id }
+    fun descripcionConductor(conductorId: Long?): String {
+        if (conductorId == null) return "Sin asignar"
+        return conductoresActivos.find { it.idUsuario == conductorId }?.nombreCompleto
+            ?: "Conductor #$conductorId"
+    }
+
+    fun descripcionVehiculo(vehiculoId: Long?): String {
+        if (vehiculoId == null) return "Sin asignar"
+        val v = vehiculos.find { it.id == vehiculoId }
+        return if (v != null) {
+            listOfNotNull(v.marca, v.modelo, v.patente).joinToString(" · ")
+        } else {
+            "Vehículo #$vehiculoId"
+        }
     }
 }

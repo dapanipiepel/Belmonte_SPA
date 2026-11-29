@@ -14,9 +14,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Inicializar administrador de sesión y cliente Retrofit en el inicio de la aplicación
         val sessionManager = SessionManager.getInstance(applicationContext)
-        RetrofitClient.initialize(sessionManager)
+        RetrofitClient.initialize(
+            provider = sessionManager,
+            onUnauthorized = { sessionManager.notificarSesionInvalida() }
+        )
 
         enableEdgeToEdge()
 

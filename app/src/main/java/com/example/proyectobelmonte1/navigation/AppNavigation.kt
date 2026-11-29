@@ -1,6 +1,7 @@
 package com.example.proyectobelmonte1.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -28,6 +29,18 @@ fun AppNavigation(
 ) {
     val navController = rememberNavController()
     val userRole by authViewModel.userRole.collectAsState()
+
+    // Ante cualquier 401 en rutas protegidas, limpiar estado/caché y volver a Login.
+    LaunchedEffect(authViewModel) {
+        authViewModel.sessionInvalidatedEvents.collect {
+            viajeViewModel.limpiarEstado()
+            authViewModel.limpiarSesionLocal()
+            navController.navigate(Routes.LOGIN) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     NavHost(
         navController = navController,

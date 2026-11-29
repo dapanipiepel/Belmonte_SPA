@@ -34,10 +34,18 @@ fun SplashScreen(
     authViewModel: AuthViewModel = viewModel()
 ) {
     LaunchedEffect(Unit) {
-        loginViewModel.recuperarSesion { usuario ->
-            if (usuario != null) {
-                authViewModel.iniciarSesion(usuario.correo, usuario.rol.name)
-                val destino = when (usuario.rol) {
+        loginViewModel.recuperarSesion { session ->
+            val rol = session?.let {
+                try {
+                    RolUsuario.valueOf(it.rol.uppercase())
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
+            if (session != null && rol != null) {
+                authViewModel.iniciarSesion(session.email, session.rol, session.nombreCompleto)
+                val destino = when (rol) {
                     RolUsuario.ADMINISTRADOR -> Routes.ADMINISTRADOR
                     RolUsuario.SOLICITANTE -> Routes.SOLICITANTE
                     RolUsuario.CONDUCTOR -> Routes.CONDUCTOR

@@ -4,27 +4,56 @@ import okhttp3.Interceptor
 import okhttp3.Response
 
 /**
- * Interceptor de OkHttp que adjunta el token JWT de autenticación en la cabecera Authorization
- * de las peticiones salientes cuando dicho token existe.
+ * Interceptor de OkHttp que:
+ * 1) No envía Authorization: Bearer en rutas públicas (/api/auth/login, /activar, /recuperacion).
+ * 2) Adjunta Authorization: Bearer <token> en rutas protegidas cuando existe sesión activa.
+ * 3) Notifica globalmente ante respuestas HTTP 401 en rutas protegidas para limpiar sesión/caché.
  */
 class AuthInterceptor(
-    private val tokenProvider: TokenProvider
+    private val tokenProvider: TokenProvider,
+    private val onUnauthorized: () -> Unit = {}
 ) : Interceptor {
+
+    companion object {
+        private val PUBLIC_PATHS = setOf(
+            "/api/auth/login",
+            "/api/auth/activar",
+            "/api/auth/recuperacion",
+            "/api/auth/recuperacion/cambiar"
+        )
+
+        internal fun isPublicPath(path: String): Boolean {
+            val normalized = path.trimEnd('/')
+            return normalized in PUBLIC_PATHS
+        }
+    }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val originalRequest = chain.request()
-        val token = tokenProvider.getToken()
+        val path = originalRequest.url.encodedPath
+        val isPublic = isPublicPath(path)
 
-        // Si el token es nulo, vacío o en blanco, enviamos la solicitud sin modificar
-        if (token.isNullOrBlank()) {
-            return chain.proceed(originalRequest)
+        val requestToProceed = if (isPublic) {
+            originalRequest.newBuilder()
+                .removeHeader("Authorization")
+                .build()
+        } else {
+            val token = tokenProvider.getToken()
+            if (token.isNullOrBlank() || originalRequest.header("Authorization") != null) {
+                originalRequest
+            } else {
+                originalRequest.newBuilder()
+                    .header("Authorization", "Bearer $token")
+                    .build()
+            }
         }
 
-        // Agregar encabezado Authorization: Bearer <token>
-        val authenticatedRequest = originalRequest.newBuilder()
-            .header("Authorization", "Bearer $token")
-            .build()
+        val response = chain.proceed(requestToProceed)
 
-        return chain.proceed(authenticatedRequest)
+        if (response.code == 401 && !isPublic && path.trimEnd('/') != "/api/auth/logout") {
+            onUnauthorized()
+        }
+
+        return response
     }
 }

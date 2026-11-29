@@ -1,6 +1,8 @@
 package com.example.proyectobelmonte1.data
 
 import com.example.proyectobelmonte1.data.local.ViajeDao
+import com.example.proyectobelmonte1.data.remote.ApiErrorParser
+import com.example.proyectobelmonte1.data.remote.IdempotencyKeyStore
 import com.example.proyectobelmonte1.data.remote.api.ApiService
 import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoTrasladoRequest
@@ -11,33 +13,34 @@ import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
+import com.google.gson.Gson
+import retrofit2.Response
 import java.io.IOException
-import java.util.UUID
 
 class ViajeRepository(
     private val viajeDao: ViajeDao,
-    private val apiService: ApiService? = null
+    private val apiService: ApiService? = null,
+    private val keyStore: IdempotencyKeyStore = IdempotencyKeyStore(),
+    private val gson: Gson = Gson()
 ) {
 
-    // --- MÉTODOS LOCALES ROOM ---
+    // --- MÉTODOS LOCALES ROOM (CACHÉ DE LECTURA) ---
 
-    suspend fun obtenerViajesLocales(): List<Viaje> {
-        return viajeDao.obtenerViajes()
+    suspend fun obtenerViajesLocales(): List<Viaje> = viajeDao.obtenerViajes()
+
+    suspend fun obtenerViajesLocalesPorEstado(estado: EstadoViaje): List<Viaje> =
+        viajeDao.obtenerViajesPorEstado(estado)
+
+    suspend fun obtenerViajeLocalPorId(id: Long): Viaje? = viajeDao.obtenerViajePorId(id)
+
+    suspend fun guardarViajeLocal(viaje: Viaje): Long = viajeDao.insertarViaje(viaje)
+
+    suspend fun limpiarCacheLocal() {
+        viajeDao.eliminarTodosViajes()
+        keyStore.clearAll()
     }
 
-    suspend fun obtenerViajesLocalesPorEstado(estado: EstadoViaje): List<Viaje> {
-        return viajeDao.obtenerViajesPorEstado(estado)
-    }
-
-    suspend fun obtenerViajeLocalPorId(id: Long): Viaje? {
-        return viajeDao.obtenerViajePorId(id)
-    }
-
-    suspend fun guardarViajeLocal(viaje: Viaje): Long {
-        return viajeDao.insertarViaje(viaje)
-    }
-
-    // --- MÉTODOS REMOTOS CON CACHÉ ---
+    // --- CONSULTAS REMOTAS ---
 
     suspend fun obtenerTrasladosRemotos(): Resultado<List<TrasladoResponse>> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
@@ -45,20 +48,17 @@ class ViajeRepository(
             val response = api.obtenerTraslados()
             if (response.isSuccessful) {
                 val lista = response.body() ?: emptyList()
-                // Cachear en Room para lectura offline del conductor
-                val viajesEntity = lista.map { it.aViaje() }
-                viajeDao.sincronizarViajes(viajesEntity)
+                viajeDao.sincronizarViajes(lista.map { it.aViaje() })
                 Resultado.Exito(lista)
             } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al obtener traslados")
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
-        } catch (e: IOException) {
-            // En caso de fallo de red, retornamos los datos locales de Room si existen
+        } catch (_: IOException) {
             val locales = viajeDao.obtenerViajes()
             if (locales.isNotEmpty()) {
                 Resultado.ErrorRed("Sin conexión. Mostrando datos offline en caché.")
             } else {
-                Resultado.ErrorRed("Sin conexión a internet: ${e.localizedMessage}")
+                Resultado.ErrorRed("Sin conexión a internet.")
             }
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error desconocido")
@@ -72,12 +72,30 @@ class ViajeRepository(
             if (response.isSuccessful) {
                 Resultado.Exito(response.body() ?: emptyList())
             } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al obtener pendientes")
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
-        } catch (e: IOException) {
-            Resultado.ErrorRed("Sin conexión a internet")
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión a internet.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error desconocido")
+        }
+    }
+
+    suspend fun obtenerTrasladoPorId(trasladoId: Long): Resultado<TrasladoResponse> {
+        val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
+        return try {
+            val response = api.obtenerTrasladoPorId(trasladoId)
+            if (response.isSuccessful && response.body() != null) {
+                val traslado = response.body()!!
+                viajeDao.insertarViaje(traslado.aViaje())
+                Resultado.Exito(traslado)
+            } else {
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión a internet para consultar el traslado.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
@@ -88,176 +106,199 @@ class ViajeRepository(
             if (response.isSuccessful) {
                 Resultado.Exito(response.body() ?: emptyList())
             } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al obtener historial")
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
-        } catch (e: IOException) {
-            Resultado.ErrorRed("Sin conexión a internet para ver historial")
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión a internet para ver historial.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
-    // --- MUTACIONES CON IDEMPOTENCY KEY Y VERIFICACIÓN ---
+    // --- MUTACIONES CON IDEMPOTENCY KEY PERSISTIDA POR INTENCIÓN ---
 
     suspend fun crearTraslado(
         request: CrearTrasladoRequest,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String? = null
     ): Resultado<TrasladoResponse> {
-        val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
-        return try {
-            val response = api.crearTraslado(idempotencyKey, request)
-            if (response.isSuccessful && response.body() != null) {
-                val nuevo = response.body()!!
-                viajeDao.insertarViaje(nuevo.aViaje())
-                Resultado.Exito(nuevo)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al crear traslado")
-            }
-        } catch (e: IOException) {
-            consultarOperacion("creacion", idempotencyKey)
-        } catch (e: Exception) {
-            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
-        }
+        val intentKey = "traslado:creacion:${request.hashCode()}"
+        return ejecutarMutacionIdempotente(
+            tipoOperacion = "creacion",
+            intentKey = intentKey,
+            explicitKey = idempotencyKey
+        ) { api, clave -> api.crearTraslado(clave, request) }
     }
 
     suspend fun asignarTraslado(
         trasladoId: Long,
         conductorId: Long,
-        vehiculoId: Long? = null,
+        vehiculoId: Long,
         motivo: String? = null,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String? = null
     ): Resultado<TrasladoResponse> {
-        val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
-        return try {
-            val request = AsignarTrasladoRequest(conductorId, vehiculoId, motivo)
-            val response = api.asignarTraslado(trasladoId, idempotencyKey, request)
-            if (response.isSuccessful && response.body() != null) {
-                val asignado = response.body()!!
-                viajeDao.insertarViaje(asignado.aViaje())
-                Resultado.Exito(asignado)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al asignar traslado")
-            }
-        } catch (e: IOException) {
-            consultarOperacion("asignacion", idempotencyKey)
-        } catch (e: Exception) {
-            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
-        }
+        val request = AsignarTrasladoRequest(conductorId, vehiculoId, motivo)
+        val intentKey = "traslado:asignacion:$trasladoId:${request.hashCode()}"
+        return ejecutarMutacionIdempotente(
+            tipoOperacion = "asignacion",
+            intentKey = intentKey,
+            explicitKey = idempotencyKey
+        ) { api, clave -> api.asignarTraslado(trasladoId, clave, request) }
     }
 
     suspend fun editarRuta(
         trasladoId: Long,
         request: EditarTrasladoRequest,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String? = null
     ): Resultado<TrasladoResponse> {
-        val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible")
-        return try {
-            val response = api.editarRutaTraslado(trasladoId, idempotencyKey, request)
-            if (response.isSuccessful && response.body() != null) {
-                val editado = response.body()!!
-                viajeDao.insertarViaje(editado.aViaje())
-                Resultado.Exito(editado)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al editar ruta")
-            }
-        } catch (e: IOException) {
-            consultarOperacion("edicion", idempotencyKey)
-        } catch (e: Exception) {
-            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
-        }
+        val intentKey = "traslado:edicion:$trasladoId:${request.hashCode()}"
+        return ejecutarMutacionIdempotente(
+            tipoOperacion = "edicion",
+            intentKey = intentKey,
+            explicitKey = idempotencyKey
+        ) { api, clave -> api.editarRutaTraslado(trasladoId, clave, request) }
     }
 
     suspend fun cambiarEstado(
         trasladoId: Long,
         nuevoEstado: String,
         motivo: String? = null,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String? = null
     ): Resultado<TrasladoResponse> {
-        val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible. Conexión requerida.")
-        return try {
-            val request = CambiarEstadoTrasladoRequest(nuevoEstado, motivo)
-            val response = api.cambiarEstadoTraslado(trasladoId, idempotencyKey, request)
-            if (response.isSuccessful && response.body() != null) {
-                val actualizado = response.body()!!
-                viajeDao.insertarViaje(actualizado.aViaje())
-                Resultado.Exito(actualizado)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al cambiar estado")
-            }
-        } catch (e: IOException) {
-            consultarOperacion("estado", idempotencyKey)
-        } catch (e: Exception) {
-            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
-        }
+        val request = CambiarEstadoTrasladoRequest(nuevoEstado, motivo)
+        val intentKey = "traslado:estado:$trasladoId:${request.hashCode()}"
+        return ejecutarMutacionIdempotente(
+            tipoOperacion = "estado",
+            intentKey = intentKey,
+            explicitKey = idempotencyKey
+        ) { api, clave -> api.cambiarEstadoTraslado(trasladoId, clave, request) }
     }
 
     suspend fun cancelarTraslado(
         trasladoId: Long,
         motivo: String,
-        idempotencyKey: String = UUID.randomUUID().toString()
+        idempotencyKey: String? = null
+    ): Resultado<TrasladoResponse> {
+        val request = CancelarTrasladoRequest(motivo)
+        val intentKey = "traslado:cancelacion:$trasladoId:${request.hashCode()}"
+        return ejecutarMutacionIdempotente(
+            tipoOperacion = "cancelacion",
+            intentKey = intentKey,
+            explicitKey = idempotencyKey
+        ) { api, clave -> api.cancelarTraslado(trasladoId, clave, request) }
+    }
+
+    private suspend fun ejecutarMutacionIdempotente(
+        tipoOperacion: String,
+        intentKey: String,
+        explicitKey: String?,
+        call: suspend (ApiService, String) -> Response<TrasladoResponse>
     ): Resultado<TrasladoResponse> {
         val api = apiService ?: return Resultado.ErrorRed("Servicio no disponible. Conexión requerida.")
+        val clave = explicitKey ?: keyStore.getOrCreate(intentKey)
         return try {
-            val request = CancelarTrasladoRequest(motivo)
-            val response = api.cancelarTraslado(trasladoId, idempotencyKey, request)
-            if (response.isSuccessful && response.body() != null) {
-                val cancelado = response.body()!!
-                viajeDao.insertarViaje(cancelado.aViaje())
-                Resultado.Exito(cancelado)
-            } else {
-                Resultado.ErrorNegocio(response.code(), response.message() ?: "Error al cancelar traslado")
+            val response = call(api, clave)
+            when {
+                response.isSuccessful && response.body() != null -> {
+                    val traslado = response.body()!!
+                    viajeDao.insertarViaje(traslado.aViaje())
+                    keyStore.clear(intentKey)
+                    Resultado.Exito(traslado)
+                }
+                response.code() == 503 -> {
+                    consultarOperacion(api, tipoOperacion, clave, intentKey)
+                }
+                else -> {
+                    keyStore.clear(intentKey)
+                    Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+                }
             }
-        } catch (e: IOException) {
-            consultarOperacion("cancelacion", idempotencyKey)
+        } catch (_: IOException) {
+            consultarOperacion(api, tipoOperacion, clave, intentKey)
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }
     }
 
-    private suspend fun consultarOperacion(tipo: String, clave: String): Resultado<TrasladoResponse> {
-        val api = apiService ?: return Resultado.ErrorRed("Sin conexión")
+    private suspend fun consultarOperacion(
+        api: ApiService,
+        tipo: String,
+        clave: String,
+        intentKey: String
+    ): Resultado<TrasladoResponse> {
         return try {
             val response = api.consultarOperacionTraslado(tipo, clave)
-            if (response.isSuccessful && response.body() != null) {
-                val op = response.body()!!
-                if (op.estado == "COMPLETADA") {
-                    Resultado.PendienteConfirmacion
-                } else {
-                    Resultado.ErrorRed("Operación no realizada en servidor. Reintente con conexión.")
+            if (!response.isSuccessful || response.body() == null) {
+                if (response.code() == 401) {
+                    return Resultado.ErrorNegocio(401, ApiErrorParser.parse(response))
                 }
-            } else {
-                Resultado.ErrorRed("Respuesta de red fallida al verificar operación")
+                return Resultado.ResultadoIncierto(
+                    clave,
+                    "No se pudo verificar el resultado de la operación ($tipo). Se conservó la clave para reintentar."
+                )
             }
-        } catch (e: Exception) {
-            Resultado.ErrorRed("No se pudo verificar la operación idempotente por falta de conexión")
+
+            val op = response.body()!!
+            when (op.estado?.uppercase()) {
+                "COMPLETADA" -> {
+                    val code = op.codigo ?: 200
+                    keyStore.clear(intentKey)
+                    if (code in 200..299 && op.resultado != null && !op.resultado.isJsonNull) {
+                        val traslado = gson.fromJson(op.resultado, TrasladoResponse::class.java)
+                        viajeDao.insertarViaje(traslado.aViaje())
+                        Resultado.Exito(traslado)
+                    } else {
+                        Resultado.ErrorNegocio(code, ApiErrorParser.parseJsonElement(code, op.resultado))
+                    }
+                }
+                "PENDIENTE" -> Resultado.OperacionPendiente(
+                    clave,
+                    "La operación sigue en proceso en el servidor. Puedes consultar o reintentar con la misma clave."
+                )
+                else -> Resultado.ResultadoIncierto(
+                    clave,
+                    "Estado NO_DISPONIBLE: no demuestra que la operación haya fallado. Verifica antes de crear otra o reintenta con la misma clave."
+                )
+            }
+        } catch (_: IOException) {
+            Resultado.ResultadoIncierto(
+                clave,
+                "Sin conexión al verificar la operación idempotente. Se conservó la clave para reintentar."
+            )
+        } catch (_: Exception) {
+            Resultado.ResultadoIncierto(
+                clave,
+                "No se pudo interpretar la respuesta de verificación idempotente."
+            )
         }
     }
 }
 
 fun TrasladoResponse.aViaje(): Viaje {
-    val fechaHoraPartes = fechaHoraViaje.split("T", " ")
-    val fechaStr = fechaHoraPartes.getOrNull(0) ?: fechaHoraViaje
+    val fechaHoraRaw = fechaHoraViaje.orEmpty()
+    val fechaHoraPartes = fechaHoraRaw.split("T", " ")
+    val fechaStr = fechaHoraPartes.getOrNull(0) ?: fechaHoraRaw
     val horaStr = fechaHoraPartes.getOrNull(1)?.take(5) ?: ""
     val estadoParsed = try {
-        EstadoViaje.valueOf(estado)
-    } catch (e: Exception) {
+        EstadoViaje.valueOf(estadoSeguro)
+    } catch (_: Exception) {
         EstadoViaje.PENDIENTE
     }
 
     return Viaje(
         id = id,
-        pasajero = pasajero,
+        pasajero = resumenPasajeros,
         fecha = fechaStr,
         hora = horaStr,
-        origen = origen.direccion,
-        latitudOrigen = origen.latitud,
-        longitudOrigen = origen.longitud,
-        destino = destino.direccion,
-        latitudDestino = destino.latitud,
-        longitudDestino = destino.longitud,
+        origen = origen?.direccionSegura ?: "Origen sin dirección",
+        latitudOrigen = origen?.latitud,
+        longitudOrigen = origen?.longitud,
+        destino = destino?.direccionSegura ?: "Destino sin dirección",
+        latitudDestino = destino?.latitud,
+        longitudDestino = destino?.longitud,
         numeroVuelo = numeroVuelo,
         estado = estadoParsed,
-        conductor = conductorNombre,
+        conductor = conductorId?.let { "Conductor #$it" },
+        cantidadPasajeros = pasajerosSeguros.size.coerceAtLeast(1),
         conductorId = conductorId,
         vehiculoId = vehiculoId
     )
