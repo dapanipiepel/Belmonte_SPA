@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -18,7 +19,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -39,8 +39,16 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BannerCacheOffline
+import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
+import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
+import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
+import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
+import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
+import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
@@ -52,7 +60,10 @@ fun ConductorScreen(
     onAbrirDetalle: (Long) -> Unit = { id -> navController.navigate("${Routes.DETALLE_VIAJE}/$id") }
 ) {
     var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
+    var filtroEstado by rememberSaveable { mutableStateOf(FiltroEstadoTraslado.TODOS) }
+    var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
+    val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("CONDUCTOR") }
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()
@@ -65,28 +76,44 @@ fun ConductorScreen(
         }
     }
 
-    val remotosAsignados = viajeViewModel.traslados.filter {
-        it.estadoSeguro == "ASIGNADO" || it.estadoSeguro == "EN_CURSO" || it.estadoSeguro == "FINALIZADO"
+    val remotosConductor = remember(viajeViewModel.traslados) {
+        viajeViewModel.traslados.filter {
+            TrasladoUiRules.normalizarEstado(it.estadoSeguro) != "PENDIENTE"
+        }
     }
 
-    val localesAsignados = viajeViewModel.viajesLocales.filter {
-        it.estado == EstadoViaje.ASIGNADO || it.estado == EstadoViaje.EN_CURSO || it.estado == EstadoViaje.FINALIZADO
+    val localesConductor = remember(viajeViewModel.viajesLocales) {
+        viajeViewModel.viajesLocales.filter { it.estado != EstadoViaje.PENDIENTE }
+    }
+
+    val usandoOffline = remotosConductor.isEmpty() && localesConductor.isNotEmpty()
+    val conteosFiltros = remember(remotosConductor, localesConductor, usandoOffline) {
+        if (!usandoOffline) {
+            TrasladoUiRules.contarPorFiltroRemoto(remotosConductor, filtrosDisponibles, "CONDUCTOR")
+        } else {
+            TrasladoUiRules.contarPorFiltroLocal(localesConductor, filtrosDisponibles, "CONDUCTOR")
+        }
     }
 
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.imePadding()
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .imePadding()
                 .background(MaterialTheme.colorScheme.background)
                 .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-
             Text(
                 text = "BELMONTE",
                 color = MaterialTheme.colorScheme.primary,
@@ -128,13 +155,7 @@ fun ConductorScreen(
                 }
             }
 
-            if (viajeViewModel.mensaje.isNotBlank()) {
-                Text(
-                    text = viajeViewModel.mensaje,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
+            BannerCacheOffline(visible = viajeViewModel.usandoCacheOffline || usandoOffline)
 
             Text(
                 text = "Tus viajes asignados",
@@ -143,66 +164,142 @@ fun ConductorScreen(
                 color = MaterialTheme.colorScheme.onBackground
             )
 
-            if (remotosAsignados.isEmpty() && localesAsignados.isEmpty()) {
+            if (remotosConductor.isNotEmpty() || localesConductor.isNotEmpty()) {
+                BarraBusquedaYFiltrosTraslados(
+                    consulta = consultaBusqueda,
+                    onConsultaChange = { consultaBusqueda = it },
+                    filtros = filtrosDisponibles,
+                    filtroSeleccionado = filtroEstado,
+                    onFiltroChange = { filtroEstado = it },
+                    conteos = conteosFiltros
+                )
+            }
+
+            val hayFiltrosActivos = filtroEstado != FiltroEstadoTraslado.TODOS || consultaBusqueda.isNotBlank()
+
+            if (remotosConductor.isEmpty() && localesConductor.isEmpty()) {
                 Text(
                     text = "No tienes viajes asignados de momento.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            } else if (remotosAsignados.isNotEmpty()) {
-                remotosAsignados.forEach { t ->
-                    TarjetaViajeConductor(
-                        pasajero = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
-                        origen = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
-                        latOrigen = t.origen?.latitud,
-                        lngOrigen = t.origen?.longitud,
-                        destino = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
-                        latDestino = t.destino?.latitud,
-                        lngDestino = t.destino?.longitud,
-                        fechaHora = FormHelpers.formatearFechaHoraLocal(t.fechaHoraViaje),
-                        vehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
-                        estado = t.estadoSeguro,
-                        numeroVuelo = t.numeroVuelo,
-                        onCambiarEstado = { nuevoEstado, motivo ->
-                            viajeViewModel.cambiarEstado(t.id, nuevoEstado, motivo)
-                        },
-                        onCancelar = { motivo ->
-                            viajeViewModel.cancelarTraslado(t.id, motivo)
-                        },
-                        onVerDetalle = {
-                            onAbrirDetalle(t.id)
-                        },
-                        onVerQR = {
-                            navController.navigate("${Routes.CONDUCTOR_QR}/${t.id}")
-                        }
+            } else if (remotosConductor.isNotEmpty()) {
+                val filtrados = remember(
+                    remotosConductor,
+                    filtroEstado,
+                    consultaBusqueda,
+                    viajeViewModel.comunas,
+                    viajeViewModel.vehiculos
+                ) {
+                    TrasladoUiRules.filtrarTrasladosRemotos(
+                        traslados = remotosConductor,
+                        filtro = filtroEstado,
+                        consulta = consultaBusqueda,
+                        rol = "CONDUCTOR",
+                        pasajerosText = { viajeViewModel.descripcionPasajeros(it.pasajeroIds) },
+                        comunaNombre = { viajeViewModel.nombreComuna(it) },
+                        vehiculoText = { id -> id?.let { viajeViewModel.descripcionVehiculo(it) } },
+                        conductorText = { id -> id?.let { viajeViewModel.descripcionConductor(it) } }
                     )
                 }
-            } else {
-                localesAsignados.forEach { v ->
-                    TarjetaViajeConductor(
-                        pasajero = v.pasajero,
-                        origen = v.origen,
-                        latOrigen = v.latitudOrigen,
-                        lngOrigen = v.longitudOrigen,
-                        destino = v.destino,
-                        latDestino = v.latitudDestino,
-                        lngDestino = v.longitudDestino,
-                        fechaHora = "${v.fecha} ${v.hora}".trim(),
-                        vehiculo = viajeViewModel.descripcionVehiculo(v.vehiculoId),
-                        estado = v.estado.name,
-                        numeroVuelo = v.numeroVuelo,
-                        onCambiarEstado = { nuevoEstado, motivo ->
-                            viajeViewModel.cambiarEstado(v.id, nuevoEstado, motivo)
-                        },
-                        onCancelar = { motivo ->
-                            viajeViewModel.cancelarTraslado(v.id, motivo)
-                        },
-                        onVerDetalle = {
-                            onAbrirDetalle(v.id)
-                        },
-                        onVerQR = {
-                            navController.navigate("${Routes.CONDUCTOR_QR}/${v.id}")
+
+                if (filtrados.isEmpty()) {
+                    EstadoListaVaciaFiltrada(
+                        mensaje = "No se encontraron viajes con el filtro o búsqueda actual.",
+                        hayFiltrosActivos = hayFiltrosActivos,
+                        onLimpiarFiltros = {
+                            filtroEstado = FiltroEstadoTraslado.TODOS
+                            consultaBusqueda = ""
                         }
                     )
+                } else {
+                    filtrados.forEach { t ->
+                        TarjetaViajeConductor(
+                            trasladoId = t.id,
+                            pasajero = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
+                            origen = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
+                            latOrigen = t.origen?.latitud,
+                            lngOrigen = t.origen?.longitud,
+                            destino = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
+                            latDestino = t.destino?.latitud,
+                            lngDestino = t.destino?.longitud,
+                            fechaHora = FormHelpers.formatearFechaHoraLocal(t.fechaHoraViaje),
+                            fechaTermino = FormHelpers.formatearFechaHoraLocal(t.fechaHoraTerminoEstimado),
+                            vehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
+                            estado = t.estadoSeguro,
+                            numeroVuelo = t.numeroVuelo,
+                            cargando = viajeViewModel.cargando,
+                            onCambiarEstado = { nuevoEstado, motivo ->
+                                viajeViewModel.cambiarEstado(t.id, nuevoEstado, motivo)
+                            },
+                            onCancelar = { motivo, onSuccess ->
+                                viajeViewModel.cancelarTraslado(
+                                    trasladoId = t.id,
+                                    motivo = motivo,
+                                    onSuccess = onSuccess
+                                )
+                            },
+                            onVerDetalle = { onAbrirDetalle(t.id) },
+                            onVerQR = { navController.navigate("${Routes.CONDUCTOR_QR}/${t.id}") }
+                        )
+                    }
+                }
+            } else {
+                val localesFiltrados = remember(
+                    localesConductor,
+                    filtroEstado,
+                    consultaBusqueda,
+                    viajeViewModel.vehiculos
+                ) {
+                    TrasladoUiRules.filtrarViajesLocales(
+                        viajes = localesConductor,
+                        filtro = filtroEstado,
+                        consulta = consultaBusqueda,
+                        rol = "CONDUCTOR",
+                        vehiculoText = { id -> id?.let { viajeViewModel.descripcionVehiculo(it) } },
+                        conductorText = { id -> id?.let { viajeViewModel.descripcionConductor(it) } }
+                    )
+                }
+
+                if (localesFiltrados.isEmpty()) {
+                    EstadoListaVaciaFiltrada(
+                        mensaje = "No hay viajes en caché que coincidan con el filtro.",
+                        hayFiltrosActivos = hayFiltrosActivos,
+                        onLimpiarFiltros = {
+                            filtroEstado = FiltroEstadoTraslado.TODOS
+                            consultaBusqueda = ""
+                        }
+                    )
+                } else {
+                    localesFiltrados.forEach { v ->
+                        TarjetaViajeConductor(
+                            trasladoId = v.id,
+                            pasajero = v.pasajero,
+                            origen = v.origen,
+                            latOrigen = v.latitudOrigen,
+                            lngOrigen = v.longitudOrigen,
+                            destino = v.destino,
+                            latDestino = v.latitudDestino,
+                            lngDestino = v.longitudDestino,
+                            fechaHora = "${v.fecha} ${v.hora}".trim(),
+                            fechaTermino = "",
+                            vehiculo = viajeViewModel.descripcionVehiculo(v.vehiculoId),
+                            estado = v.estado.name,
+                            numeroVuelo = v.numeroVuelo,
+                            cargando = viajeViewModel.cargando,
+                            onCambiarEstado = { nuevoEstado, motivo ->
+                                viajeViewModel.cambiarEstado(v.id, nuevoEstado, motivo)
+                            },
+                            onCancelar = { motivo, onSuccess ->
+                                viajeViewModel.cancelarTraslado(
+                                    trasladoId = v.id,
+                                    motivo = motivo,
+                                    onSuccess = onSuccess
+                                )
+                            },
+                            onVerDetalle = { onAbrirDetalle(v.id) },
+                            onVerQR = { navController.navigate("${Routes.CONDUCTOR_QR}/${v.id}") }
+                        )
+                    }
                 }
             }
         }
@@ -226,6 +323,7 @@ fun ConductorScreen(
 
 @Composable
 private fun TarjetaViajeConductor(
+    trasladoId: Long,
     pasajero: String,
     origen: String,
     latOrigen: Double?,
@@ -234,18 +332,26 @@ private fun TarjetaViajeConductor(
     latDestino: Double?,
     lngDestino: Double?,
     fechaHora: String,
+    fechaTermino: String,
     vehiculo: String,
     estado: String,
     numeroVuelo: String?,
+    cargando: Boolean,
     onCambiarEstado: (EstadoViaje, String?) -> Unit,
-    onCancelar: (String) -> Unit,
+    onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit,
     onVerQR: () -> Unit
 ) {
     val context = LocalContext.current
-    var motivoCancelacion by rememberSaveable { mutableStateOf("") }
-    var mostrandoCancelacion by rememberSaveable { mutableStateOf(false) }
-    var avisoPrecision by rememberSaveable { mutableStateOf("") }
+    var mostrandoCancelacion by rememberSaveable(trasladoId) { mutableStateOf(false) }
+    var avisoPrecision by rememberSaveable(trasladoId) { mutableStateOf("") }
+    val acciones = remember(estado) { TrasladoUiRules.accionesPara("CONDUCTOR", estado) }
+
+    LaunchedEffect(acciones.puedeCancelar) {
+        if (!acciones.puedeCancelar) {
+            mostrandoCancelacion = false
+        }
+    }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -253,93 +359,91 @@ private fun TarjetaViajeConductor(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(text = "$origen → $destino", fontWeight = FontWeight.Bold)
-            Text(text = "Pasajeros: $pasajero")
-            if (fechaHora.isNotBlank()) Text(text = "Inicio: $fechaHora")
-            Text(text = "Vehículo: $vehiculo")
-            if (!numeroVuelo.isNullOrBlank()) Text(text = "Vuelo: $numeroVuelo")
-            Text(text = "Estado: $estado", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            EncabezadoTarjetaTraslado(
+                trasladoId = trasladoId,
+                estado = estado,
+                numeroVuelo = numeroVuelo
+            )
+
+            BloqueRutaResumen(
+                origen = origen,
+                destino = destino,
+                fechaInicio = fechaHora,
+                fechaTermino = fechaTermino,
+                pasajeros = pasajero,
+                vehiculo = vehiculo
+            )
 
             if (avisoPrecision.isNotBlank()) {
-                Text(text = avisoPrecision, color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    text = avisoPrecision,
+                    color = MaterialTheme.colorScheme.secondary,
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
-            val lat = if (estado == "ASIGNADO") latOrigen else latDestino
-            val lng = if (estado == "ASIGNADO") lngOrigen else lngDestino
-            val dir = if (estado == "ASIGNADO") origen else destino
-            val labelNav = if (estado == "ASIGNADO") "Navegar al Recojo" else "Navegar al Destino"
+            if (acciones.puedeNavegarMapa) {
+                val irAlRecojo = acciones.estadoNormalizado == "ASIGNADO"
+                val lat = if (irAlRecojo) latOrigen else latDestino
+                val lng = if (irAlRecojo) lngOrigen else lngDestino
+                val dir = if (irAlRecojo) origen else destino
+                val labelNav = if (irAlRecojo) "Navegar al Recojo" else "Navegar al Destino"
 
-            if (estado != "FINALIZADO" && estado != "CANCELADO") {
                 Button(
                     onClick = {
                         abrirRutaNavegacion(context, dir, lat, lng) { aviso ->
                             avisoPrecision = aviso
                         }
                     },
+                    enabled = !cargando,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(labelNav)
                 }
             }
 
-            if (estado == "ASIGNADO") {
+            if (acciones.puedeIniciarViaje) {
                 Button(
                     onClick = { onCambiarEstado(EstadoViaje.EN_CURSO, null) },
+                    enabled = !cargando,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Iniciar Viaje (EN_CURSO)")
+                    Text("Iniciar Viaje")
                 }
-            } else if (estado == "EN_CURSO") {
+            } else if (acciones.puedeFinalizarViaje) {
                 Button(
                     onClick = { onCambiarEstado(EstadoViaje.FINALIZADO, null) },
+                    enabled = !cargando,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Finalizar Viaje (FINALIZADO)")
+                    Text("Finalizar Viaje")
                 }
             }
 
-            if (estado != "FINALIZADO" && estado != "CANCELADO") {
+            if (acciones.puedeCancelar) {
                 if (!mostrandoCancelacion) {
                     OutlinedButton(
                         onClick = { mostrandoCancelacion = true },
+                        enabled = !cargando,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Cancelar Viaje (Motivo Obligatorio)")
+                        Text("Cancelar Viaje")
                     }
                 } else {
-                    OutlinedTextField(
-                        value = motivoCancelacion,
-                        onValueChange = { motivoCancelacion = it },
-                        label = { Text("Motivo obligatorio de cancelación") },
-                        modifier = Modifier.fillMaxWidth()
+                    FormularioCancelarTrasladoInline(
+                        trasladoId = trasladoId,
+                        cargando = cargando,
+                        titulo = "Cancelar Viaje",
+                        onConfirmar = { motivo, limpiarForm ->
+                            onCancelar(motivo) {
+                                limpiarForm()
+                                mostrandoCancelacion = false
+                            }
+                        },
+                        onVolver = { mostrandoCancelacion = false }
                     )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                if (motivoCancelacion.isNotBlank()) {
-                                    onCancelar(motivoCancelacion.trim())
-                                    mostrandoCancelacion = false
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = motivoCancelacion.isNotBlank()
-                        ) {
-                            Text("Confirmar Cancelación")
-                        }
-
-                        OutlinedButton(
-                            onClick = { mostrandoCancelacion = false },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Volver")
-                        }
-                    }
                 }
             }
 
@@ -351,14 +455,16 @@ private fun TarjetaViajeConductor(
                     onClick = onVerDetalle,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Timeline")
+                    Text("Timeline y Detalle")
                 }
 
-                OutlinedButton(
-                    onClick = onVerQR,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Código QR")
+                if (acciones.puedeVerQr) {
+                    OutlinedButton(
+                        onClick = onVerQR,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Código QR")
+                    }
                 }
             }
         }

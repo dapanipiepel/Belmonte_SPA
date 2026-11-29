@@ -50,14 +50,22 @@ import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BannerCacheOffline
+import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
+import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
+import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
+import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
+import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
+import com.example.proyectobelmonte1.view.components.FormularioAsignarConductorVehiculo
+import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
+import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
-import com.example.proyectobelmonte1.view.components.SelectorFechaHoraRow
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
+import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import java.time.LocalDate
-import java.time.LocalTime
 
 private enum class ModoAccionAdmin {
     NINGUNO,
@@ -74,7 +82,10 @@ fun AdministradorScreen(
 ) {
     var mostrarDialogoNuevoVehiculo by rememberSaveable { mutableStateOf(false) }
     var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
+    var filtroEstado by rememberSaveable { mutableStateOf(FiltroEstadoTraslado.TODOS) }
+    var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
+    val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("ADMINISTRADOR") }
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
@@ -95,11 +106,51 @@ fun AdministradorScreen(
         FormHelpers.filtrarVehiculosActivos(viajeViewModel.vehiculos)
     }
 
-    val pendientes = viajeViewModel.traslados.filter { it.estadoSeguro == "PENDIENTE" }
-    val enGestion = viajeViewModel.traslados.filter { it.estadoSeguro != "PENDIENTE" }
+    val listaRemota = viajeViewModel.traslados
+    val usandoOffline = listaRemota.isEmpty() && viajeViewModel.viajesLocales.isNotEmpty()
+    val conteosFiltros = remember(listaRemota, viajeViewModel.viajesLocales, usandoOffline) {
+        if (!usandoOffline) {
+            TrasladoUiRules.contarPorFiltroRemoto(listaRemota, filtrosDisponibles, "ADMINISTRADOR")
+        } else {
+            TrasladoUiRules.contarPorFiltroLocal(viajeViewModel.viajesLocales, filtrosDisponibles, "ADMINISTRADOR")
+        }
+    }
+
+    val trasladosFiltrados = remember(
+        listaRemota,
+        filtroEstado,
+        consultaBusqueda,
+        viajeViewModel.comunas,
+        viajeViewModel.vehiculos,
+        viajeViewModel.conductoresActivos
+    ) {
+        TrasladoUiRules.filtrarTrasladosRemotos(
+            traslados = listaRemota,
+            filtro = filtroEstado,
+            consulta = consultaBusqueda,
+            rol = "ADMINISTRADOR",
+            pasajerosText = { viajeViewModel.descripcionPasajeros(it.pasajeroIds) },
+            comunaNombre = { viajeViewModel.nombreComuna(it) },
+            vehiculoText = { id -> id?.let { viajeViewModel.descripcionVehiculo(it) } },
+            conductorText = { id -> id?.let { viajeViewModel.descripcionConductor(it) } }
+        )
+    }
+
+    val pendientes = remember(trasladosFiltrados) {
+        trasladosFiltrados.filter { TrasladoUiRules.normalizarEstado(it.estadoSeguro) == "PENDIENTE" }
+    }
+    val enGestion = remember(trasladosFiltrados) {
+        trasladosFiltrados.filter { TrasladoUiRules.normalizarEstado(it.estadoSeguro) != "PENDIENTE" }
+    }
+    val hayFiltrosActivos = filtroEstado != FiltroEstadoTraslado.TODOS || consultaBusqueda.isNotBlank()
 
     Scaffold(
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier.imePadding()
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
@@ -112,7 +163,6 @@ fun AdministradorScreen(
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-
             Text(
                 text = "BELMONTE",
                 color = MaterialTheme.colorScheme.primary,
@@ -154,224 +204,348 @@ fun AdministradorScreen(
                 }
             }
 
-        if (viajeViewModel.mensaje.isNotBlank()) {
-            val esError = viajeViewModel.mensaje.startsWith("Error", ignoreCase = true) ||
-                viajeViewModel.mensaje.contains("ORA-", ignoreCase = true) ||
-                viajeViewModel.mensaje.contains("Sin conexión", ignoreCase = true) ||
-                viajeViewModel.mensaje.contains("requiere conexión", ignoreCase = true)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (esError) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primaryContainer
-                    }
-                )
-            ) {
-                Text(
-                    text = viajeViewModel.mensaje,
-                    color = if (esError) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(12.dp)
-                )
-            }
-        }
+            BannerCacheOffline(visible = viajeViewModel.usandoCacheOffline || usandoOffline)
 
-        // --- GESTIÓN DE VEHÍCULOS DE LA FLOTA (activos e inactivos) ---
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Flota de Vehículos (${viajeViewModel.vehiculos.size})",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            OutlinedButton(
-                onClick = {
-                    if (viajeViewModel.tiposVehiculo.isEmpty() ||
-                        viajeViewModel.marcasVehiculo.isEmpty() ||
-                        viajeViewModel.modelosVehiculo.isEmpty()
-                    ) {
-                        viajeViewModel.cargarCatalogosVehiculos()
-                    }
-                    mostrarDialogoNuevoVehiculo = true
-                },
-                enabled = !viajeViewModel.cargando
-            ) {
-                Text("+ Nuevo vehículo")
-            }
-        }
-
-        if (viajeViewModel.vehiculos.isEmpty()) {
-            Text("No se cargaron vehículos de la flota.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            viajeViewModel.vehiculos.forEach { vehiculo ->
+            if (viajeViewModel.mensaje.isNotBlank()) {
+                val esError = viajeViewModel.mensaje.startsWith("Error", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("ORA-", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("Sin conexión", ignoreCase = true) ||
+                    viajeViewModel.mensaje.contains("requiere conexión", ignoreCase = true)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "#${vehiculo.id} · Patente: ${vehiculo.patente.orEmpty()}",
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "${vehiculo.marca.orEmpty()} ${vehiculo.modelo.orEmpty()} (${vehiculo.tipo ?: "Vehículo"}) · Cap: ${vehiculo.capacidadPasajeros ?: "-"}"
-                            )
-                            Text(text = "Estado: ${if (vehiculo.activo) "Activo" else "Inactivo"}")
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (esError) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
                         }
+                    )
+                ) {
+                    Text(
+                        text = viajeViewModel.mensaje,
+                        color = if (esError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
 
-                        Switch(
-                            checked = vehiculo.activo,
-                            onCheckedChange = { nuevoEstado ->
-                                viajeViewModel.cambiarEstadoVehiculo(vehiculo.id, nuevoEstado)
+            // --- GESTIÓN DE VEHÍCULOS DE LA FLOTA (activos e inactivos) ---
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Flota de Vehículos (${viajeViewModel.vehiculos.size})",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (viajeViewModel.tiposVehiculo.isEmpty() ||
+                            viajeViewModel.marcasVehiculo.isEmpty() ||
+                            viajeViewModel.modelosVehiculo.isEmpty()
+                        ) {
+                            viajeViewModel.cargarCatalogosVehiculos()
+                        }
+                        mostrarDialogoNuevoVehiculo = true
+                    },
+                    enabled = !viajeViewModel.cargando
+                ) {
+                    Text("+ Nuevo vehículo")
+                }
+            }
+
+            if (viajeViewModel.vehiculos.isEmpty()) {
+                Text("No se cargaron vehículos de la flota.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            } else {
+                viajeViewModel.vehiculos.forEach { vehiculo ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "#${vehiculo.id} · Patente: ${vehiculo.patente.orEmpty()}",
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${vehiculo.marca.orEmpty()} ${vehiculo.modelo.orEmpty()} (${vehiculo.tipo ?: "Vehículo"}) · Cap: ${vehiculo.capacidadPasajeros ?: "-"}"
+                                )
+                                Text(text = "Estado: ${if (vehiculo.activo) "Activo" else "Inactivo"}")
                             }
-                        )
+
+                            Switch(
+                                checked = vehiculo.activo,
+                                onCheckedChange = { nuevoEstado ->
+                                    viajeViewModel.cambiarEstadoVehiculo(vehiculo.id, nuevoEstado)
+                                }
+                            )
+                        }
                     }
                 }
             }
-        }
 
-        if (conductoresActivos.isNotEmpty()) {
+            if (conductoresActivos.isNotEmpty()) {
+                Text(
+                    text = "Conductores activos (${conductoresActivos.size}): ${
+                        conductoresActivos.joinToString { FormHelpers.etiquetaConductor(it) }
+                    }",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // --- BÚSQUEDA Y FILTROS OPERATIVOS DE TRASLADOS ---
             Text(
-                text = "Conductores activos (${conductoresActivos.size}): ${
-                    conductoresActivos.joinToString { FormHelpers.etiquetaConductor(it) }
-                }",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Gestión de Traslados",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // --- SOLICITUDES PENDIENTES ---
-        Text(
-            text = "Solicitudes pendientes (${pendientes.size})",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        if (pendientes.isEmpty()) {
-            Text("No hay solicitudes pendientes de asignación.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            pendientes.forEach { t ->
-                TarjetaAsignacionAdmin(
-                    traslado = t,
-                    conductoresActivos = conductoresActivos,
-                    vehiculosActivos = vehiculosActivos,
-                    comunas = viajeViewModel.comunas,
-                    cargando = viajeViewModel.cargando,
-                    onAsignar = { conductorId, vehiculoId, motivo, onSuccess ->
-                        viajeViewModel.asignarConductor(
-                            trasladoId = t.id,
-                            conductorId = conductorId,
-                            vehiculoId = vehiculoId,
-                            motivo = motivo,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
-                        viajeViewModel.editarRuta(
-                            trasladoId = t.id,
-                            origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
-                            destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
-                            fechaHoraViaje = nuevaFechaInicio,
-                            fechaHoraTerminoEstimado = nuevaFechaTermino,
-                            numeroVuelo = nuevoVuelo,
-                            motivo = motivo,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onCancelar = { motivo, onSuccess ->
-                        viajeViewModel.cancelarTraslado(
-                            trasladoId = t.id,
-                            motivo = motivo,
-                            incluirFlotaInactiva = true,
-                            cargarConductores = true,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onVerDetalle = {
-                        navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
-                    }
+            if (listaRemota.isNotEmpty() || viajeViewModel.viajesLocales.isNotEmpty()) {
+                BarraBusquedaYFiltrosTraslados(
+                    consulta = consultaBusqueda,
+                    onConsultaChange = { consultaBusqueda = it },
+                    filtros = filtrosDisponibles,
+                    filtroSeleccionado = filtroEstado,
+                    onFiltroChange = { filtroEstado = it },
+                    conteos = conteosFiltros,
+                    placeholder = "Buscar por pasajero, comuna, patente, conductor o vuelo"
                 )
             }
-        }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            if (listaRemota.isEmpty() && viajeViewModel.viajesLocales.isEmpty()) {
+                Text(
+                    text = "No hay traslados registrados de momento.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (usandoOffline) {
+                val localesFiltrados = remember(
+                    viajeViewModel.viajesLocales,
+                    filtroEstado,
+                    consultaBusqueda,
+                    viajeViewModel.vehiculos,
+                    viajeViewModel.conductoresActivos
+                ) {
+                    TrasladoUiRules.filtrarViajesLocales(
+                        viajes = viajeViewModel.viajesLocales,
+                        filtro = filtroEstado,
+                        consulta = consultaBusqueda,
+                        rol = "ADMINISTRADOR",
+                        vehiculoText = { id -> id?.let { viajeViewModel.descripcionVehiculo(it) } },
+                        conductorText = { id -> id?.let { viajeViewModel.descripcionConductor(it) } }
+                    )
+                }
 
-        // --- TRASLADOS EN GESTIÓN / ASIGNADOS ---
-        Text(
-            text = "Traslados en Gestión (${enGestion.size})",
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
-        if (enGestion.isEmpty()) {
-            Text("No hay traslados activos asignados.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            enGestion.forEach { t ->
-                TarjetaGestionAdmin(
-                    traslado = t,
-                    descripcionConductor = viajeViewModel.descripcionConductor(t.conductorId),
-                    descripcionVehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
-                    conductoresActivos = conductoresActivos,
-                    vehiculosActivos = vehiculosActivos,
-                    comunas = viajeViewModel.comunas,
-                    cargando = viajeViewModel.cargando,
-                    onReasignar = { conductorId, vehiculoId, motivo, onSuccess ->
-                        viajeViewModel.asignarConductor(
-                            trasladoId = t.id,
-                            conductorId = conductorId,
-                            vehiculoId = vehiculoId,
-                            motivo = motivo,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
-                        viajeViewModel.editarRuta(
-                            trasladoId = t.id,
-                            origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
-                            destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
-                            fechaHoraViaje = nuevaFechaInicio,
-                            fechaHoraTerminoEstimado = nuevaFechaTermino,
-                            numeroVuelo = nuevoVuelo,
-                            motivo = motivo,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onCancelar = { motivo, onSuccess ->
-                        viajeViewModel.cancelarTraslado(
-                            trasladoId = t.id,
-                            motivo = motivo,
-                            incluirFlotaInactiva = true,
-                            cargarConductores = true,
-                            onSuccess = onSuccess
-                        )
-                    },
-                    onVerDetalle = {
-                        navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
+                if (localesFiltrados.isEmpty()) {
+                    EstadoListaVaciaFiltrada(
+                        mensaje = "No hay traslados en caché que coincidan con el filtro o búsqueda.",
+                        hayFiltrosActivos = hayFiltrosActivos,
+                        onLimpiarFiltros = {
+                            filtroEstado = FiltroEstadoTraslado.TODOS
+                            consultaBusqueda = ""
+                        }
+                    )
+                } else {
+                    localesFiltrados.forEach { v ->
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                EncabezadoTarjetaTraslado(
+                                    trasladoId = v.id,
+                                    estado = v.estado.name,
+                                    numeroVuelo = v.numeroVuelo
+                                )
+                                BloqueRutaResumen(
+                                    origen = v.origen,
+                                    destino = v.destino,
+                                    fechaInicio = "${v.fecha} ${v.hora}".trim(),
+                                    pasajeros = v.pasajero,
+                                    conductor = v.conductorId?.let { viajeViewModel.descripcionConductor(it) } ?: v.conductor,
+                                    vehiculo = v.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) }
+                                )
+                                OutlinedButton(
+                                    onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${v.id}") },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Ver Historial y Detalle")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (trasladosFiltrados.isEmpty()) {
+                EstadoListaVaciaFiltrada(
+                    mensaje = "No se encontraron traslados para el filtro o búsqueda aplicada.",
+                    hayFiltrosActivos = hayFiltrosActivos,
+                    onLimpiarFiltros = {
+                        filtroEstado = FiltroEstadoTraslado.TODOS
+                        consultaBusqueda = ""
                     }
                 )
+            } else {
+                val mostrarSeccionPendientes =
+                    filtroEstado == FiltroEstadoTraslado.TODOS || filtroEstado == FiltroEstadoTraslado.PENDIENTE
+                val mostrarSeccionGestion = filtroEstado != FiltroEstadoTraslado.PENDIENTE
+
+                if (mostrarSeccionPendientes) {
+                    Text(
+                        text = "Solicitudes pendientes (${pendientes.size})",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+
+                    if (pendientes.isEmpty()) {
+                        Text(
+                            text = "No hay solicitudes pendientes de asignación.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        pendientes.forEach { t ->
+                            TarjetaAsignacionAdmin(
+                                traslado = t,
+                                origenDisplay = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
+                                destinoDisplay = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
+                                pasajerosDisplay = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
+                                conductoresActivos = conductoresActivos,
+                                vehiculosActivos = vehiculosActivos,
+                                comunas = viajeViewModel.comunas,
+                                cargando = viajeViewModel.cargando,
+                                onAsignar = { conductorId, vehiculoId, motivo, onSuccess ->
+                                    viajeViewModel.asignarConductor(
+                                        trasladoId = t.id,
+                                        conductorId = conductorId,
+                                        vehiculoId = vehiculoId,
+                                        motivo = motivo,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                    viajeViewModel.editarRuta(
+                                        trasladoId = t.id,
+                                        origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
+                                        destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
+                                        fechaHoraViaje = nuevaFechaInicio,
+                                        fechaHoraTerminoEstimado = nuevaFechaTermino,
+                                        numeroVuelo = nuevoVuelo,
+                                        motivo = motivo,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onCancelar = { motivo, onSuccess ->
+                                    viajeViewModel.cancelarTraslado(
+                                        trasladoId = t.id,
+                                        motivo = motivo,
+                                        incluirFlotaInactiva = true,
+                                        cargarConductores = true,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onVerDetalle = {
+                                    navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (mostrarSeccionGestion) {
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val tituloGestion = when (filtroEstado) {
+                        FiltroEstadoTraslado.ASIGNADO -> "Traslados asignados (${enGestion.size})"
+                        FiltroEstadoTraslado.EN_CURSO -> "Traslados en curso (${enGestion.size})"
+                        FiltroEstadoTraslado.FINALIZADO -> "Traslados finalizados (${enGestion.size})"
+                        FiltroEstadoTraslado.CANCELADO -> "Traslados cancelados (${enGestion.size})"
+                        else -> "Traslados en gestión e historial (${enGestion.size})"
+                    }
+
+                    Text(
+                        text = tituloGestion,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+
+                    if (enGestion.isEmpty()) {
+                        Text(
+                            text = "No hay traslados en esta categoría.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        enGestion.forEach { t ->
+                            TarjetaGestionAdmin(
+                                traslado = t,
+                                origenDisplay = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
+                                destinoDisplay = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
+                                pasajerosDisplay = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
+                                descripcionConductor = viajeViewModel.descripcionConductor(t.conductorId),
+                                descripcionVehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
+                                conductoresActivos = conductoresActivos,
+                                vehiculosActivos = vehiculosActivos,
+                                comunas = viajeViewModel.comunas,
+                                cargando = viajeViewModel.cargando,
+                                onReasignar = { conductorId, vehiculoId, motivo, onSuccess ->
+                                    viajeViewModel.asignarConductor(
+                                        trasladoId = t.id,
+                                        conductorId = conductorId,
+                                        vehiculoId = vehiculoId,
+                                        motivo = motivo,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                    viajeViewModel.editarRuta(
+                                        trasladoId = t.id,
+                                        origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
+                                        destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
+                                        fechaHoraViaje = nuevaFechaInicio,
+                                        fechaHoraTerminoEstimado = nuevaFechaTermino,
+                                        numeroVuelo = nuevoVuelo,
+                                        motivo = motivo,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onCancelar = { motivo, onSuccess ->
+                                    viajeViewModel.cancelarTraslado(
+                                        trasladoId = t.id,
+                                        motivo = motivo,
+                                        incluirFlotaInactiva = true,
+                                        cargarConductores = true,
+                                        onSuccess = onSuccess
+                                    )
+                                },
+                                onVerDetalle = {
+                                    navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}")
+                                }
+                            )
+                        }
+                    }
+                }
             }
-        }
         }
     }
 
@@ -417,6 +591,9 @@ fun AdministradorScreen(
 @Composable
 private fun TarjetaAsignacionAdmin(
     traslado: TrasladoResponse,
+    origenDisplay: String,
+    destinoDisplay: String,
+    pasajerosDisplay: String,
     conductoresActivos: List<UsuarioAuthDto>,
     vehiculosActivos: List<VehiculoResponse>,
     comunas: List<ComunaDto>,
@@ -426,26 +603,17 @@ private fun TarjetaAsignacionAdmin(
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit
 ) {
-    var conductorSeleccionadoId by rememberSaveable(traslado.id) { mutableStateOf<Long?>(null) }
-    var vehiculoSeleccionadoId by rememberSaveable(traslado.id) { mutableStateOf<Long?>(null) }
-    var motivoInput by rememberSaveable(traslado.id) { mutableStateOf("") }
     var modoActivo by rememberSaveable(traslado.id) { mutableStateOf(ModoAccionAdmin.NINGUNO) }
-    var errorValidacion by rememberSaveable(traslado.id) { mutableStateOf("") }
-
-    // Sincronización reactiva cuando los catálogos llegan después de los traslados.
-    LaunchedEffect(conductoresActivos) {
-        conductorSeleccionadoId = FormHelpers.resolverIdSeleccionado(
-            actual = conductorSeleccionadoId,
-            idsDisponibles = conductoresActivos.map { it.idUsuario },
-            preferido = traslado.conductorId
-        )
+    val acciones = remember(traslado.estadoSeguro) {
+        TrasladoUiRules.accionesPara("ADMINISTRADOR", traslado.estadoSeguro)
     }
-    LaunchedEffect(vehiculosActivos) {
-        vehiculoSeleccionadoId = FormHelpers.resolverIdSeleccionado(
-            actual = vehiculoSeleccionadoId,
-            idsDisponibles = vehiculosActivos.map { it.id },
-            preferido = traslado.vehiculoId
-        )
+
+    LaunchedEffect(traslado.estadoSeguro) {
+        if ((modoActivo == ModoAccionAdmin.EDITAR_RUTA && !acciones.puedeEditarRuta) ||
+            (modoActivo == ModoAccionAdmin.CANCELAR && !acciones.puedeCancelar)
+        ) {
+            modoActivo = ModoAccionAdmin.NINGUNO
+        }
     }
 
     Card(
@@ -454,125 +622,65 @@ private fun TarjetaAsignacionAdmin(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val origenLabel = comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
-            val destinoLabel = comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
-            val dirOrigen = traslado.origen?.direccionSegura ?: "Origen"
-            val dirDestino = traslado.destino?.direccionSegura ?: "Destino"
-            val origenTxt = if (!origenLabel.isNullOrBlank() && !dirOrigen.contains(origenLabel, ignoreCase = true)) {
-                "$dirOrigen ($origenLabel)"
-            } else dirOrigen
-            val destinoTxt = if (!destinoLabel.isNullOrBlank() && !dirDestino.contains(destinoLabel, ignoreCase = true)) {
-                "$dirDestino ($destinoLabel)"
-            } else dirDestino
-
-            Text(
-                text = "#${traslado.id} · $origenTxt → $destinoTxt",
-                fontWeight = FontWeight.Bold
+            EncabezadoTarjetaTraslado(
+                trasladoId = traslado.id,
+                estado = traslado.estadoSeguro,
+                numeroVuelo = traslado.numeroVuelo
             )
-            Text(text = "Pasajeros: ${traslado.resumenPasajeros}")
-            Text(text = "Inicio: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje)}")
-            if (!traslado.fechaHoraTerminoEstimado.isNullOrBlank()) {
-                Text(text = "Término est.: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado)}")
-            }
-            if (!traslado.numeroVuelo.isNullOrBlank()) {
-                Text(text = "Vuelo: ${traslado.numeroVuelo}")
-            }
 
-            if (errorValidacion.isNotBlank()) {
-                Text(
-                    text = errorValidacion,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            BloqueRutaResumen(
+                origen = origenDisplay,
+                destino = destinoDisplay,
+                fechaInicio = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje),
+                fechaTermino = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado),
+                pasajeros = pasajerosDisplay
+            )
 
             when (modoActivo) {
                 ModoAccionAdmin.NINGUNO, ModoAccionAdmin.REASIGNAR -> {
-                    SelectorDropdown(
-                        label = "Conductor activo",
-                        items = conductoresActivos,
-                        selectedItem = conductoresActivos.find { it.idUsuario == conductorSeleccionadoId },
-                        itemLabel = { FormHelpers.etiquetaConductor(it) },
-                        onSelect = {
-                            conductorSeleccionadoId = it.idUsuario
-                            errorValidacion = ""
-                        },
-                        emptyText = "No hay conductores activos disponibles",
-                        enabled = !cargando
-                    )
-
-                    SelectorDropdown(
-                        label = "Vehículo activo",
-                        items = vehiculosActivos,
-                        selectedItem = vehiculosActivos.find { it.id == vehiculoSeleccionadoId },
-                        itemLabel = { FormHelpers.etiquetaVehiculo(it) },
-                        onSelect = {
-                            vehiculoSeleccionadoId = it.id
-                            errorValidacion = ""
-                        },
-                        emptyText = "No hay vehículos activos disponibles",
-                        enabled = !cargando
-                    )
-
-                    OutlinedTextField(
-                        value = motivoInput,
-                        onValueChange = { motivoInput = it },
-                        label = { Text("Motivo de asignación (opcional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
+                    if (acciones.puedeAsignar) {
+                        FormularioAsignarConductorVehiculo(
+                            traslado = traslado,
+                            conductoresActivos = conductoresActivos,
+                            vehiculosActivos = vehiculosActivos,
+                            cargando = cargando,
+                            esReasignacion = false,
+                            onGuardar = { cId, vId, motivo, onSuccess ->
+                                onAsignar(cId, vId, motivo, onSuccess)
+                            }
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                val cId = conductorSeleccionadoId
-                                val vId = vehiculoSeleccionadoId
-                                if (cId == null || vId == null) {
-                                    errorValidacion = "Selecciona un conductor activo y un vehículo activo."
-                                } else {
-                                    errorValidacion = ""
-                                    onAsignar(cId, vId, motivoInput.trim().ifBlank { null }) {
-                                        motivoInput = ""
-                                    }
-                                }
-                            },
-                            enabled = !cargando && conductoresActivos.isNotEmpty() && vehiculosActivos.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Asignar")
+                        if (acciones.puedeEditarRuta) {
+                            OutlinedButton(
+                                onClick = { modoActivo = ModoAccionAdmin.EDITAR_RUTA },
+                                enabled = !cargando,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Editar Ruta")
+                            }
                         }
 
-                        OutlinedButton(
-                            onClick = {
-                                errorValidacion = ""
-                                modoActivo = ModoAccionAdmin.EDITAR_RUTA
-                            },
-                            enabled = !cargando,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Editar Ruta")
+                        if (acciones.puedeCancelar) {
+                            OutlinedButton(
+                                onClick = { modoActivo = ModoAccionAdmin.CANCELAR },
+                                enabled = !cargando,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Cancelar")
+                            }
                         }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            errorValidacion = ""
-                            modoActivo = ModoAccionAdmin.CANCELAR
-                        },
-                        enabled = !cargando,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Cancelar Traslado")
                     }
                 }
 
                 ModoAccionAdmin.EDITAR_RUTA -> {
-                    FormularioEditarRutaAdmin(
+                    FormularioEditarRutaTraslado(
                         traslado = traslado,
                         comunas = comunas,
                         cargando = cargando,
@@ -586,11 +694,12 @@ private fun TarjetaAsignacionAdmin(
                 }
 
                 ModoAccionAdmin.CANCELAR -> {
-                    FormularioCancelarAdmin(
+                    FormularioCancelarTrasladoInline(
                         trasladoId = traslado.id,
                         cargando = cargando,
-                        onConfirmar = { motivo ->
+                        onConfirmar = { motivo, limpiarForm ->
                             onCancelar(motivo) {
+                                limpiarForm()
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },
@@ -612,6 +721,9 @@ private fun TarjetaAsignacionAdmin(
 @Composable
 private fun TarjetaGestionAdmin(
     traslado: TrasladoResponse,
+    origenDisplay: String,
+    destinoDisplay: String,
+    pasajerosDisplay: String,
     descripcionConductor: String,
     descripcionVehiculo: String,
     conductoresActivos: List<UsuarioAuthDto>,
@@ -624,27 +736,20 @@ private fun TarjetaGestionAdmin(
     onVerDetalle: () -> Unit
 ) {
     var modoActivo by rememberSaveable(traslado.id) { mutableStateOf(ModoAccionAdmin.NINGUNO) }
-    var conductorSeleccionadoId by rememberSaveable(traslado.id) { mutableStateOf(traslado.conductorId) }
-    var vehiculoSeleccionadoId by rememberSaveable(traslado.id) { mutableStateOf(traslado.vehiculoId) }
-    var motivoReasignacion by rememberSaveable(traslado.id) { mutableStateOf("") }
-    var errorReasignacion by rememberSaveable(traslado.id) { mutableStateOf("") }
-
-    val esAsignado = traslado.estadoSeguro == "ASIGNADO"
-    val puedeCancelar = traslado.estadoSeguro == "ASIGNADO" || traslado.estadoSeguro == "EN_CURSO"
-
-    LaunchedEffect(conductoresActivos, traslado.conductorId) {
-        conductorSeleccionadoId = FormHelpers.resolverIdSeleccionado(
-            actual = conductorSeleccionadoId,
-            idsDisponibles = conductoresActivos.map { it.idUsuario },
-            preferido = traslado.conductorId
-        )
+    val acciones = remember(traslado.estadoSeguro) {
+        TrasladoUiRules.accionesPara("ADMINISTRADOR", traslado.estadoSeguro)
     }
-    LaunchedEffect(vehiculosActivos, traslado.vehiculoId) {
-        vehiculoSeleccionadoId = FormHelpers.resolverIdSeleccionado(
-            actual = vehiculoSeleccionadoId,
-            idsDisponibles = vehiculosActivos.map { it.id },
-            preferido = traslado.vehiculoId
-        )
+
+    LaunchedEffect(traslado.estadoSeguro) {
+        val valido = when (modoActivo) {
+            ModoAccionAdmin.NINGUNO -> true
+            ModoAccionAdmin.REASIGNAR -> acciones.puedeReasignar
+            ModoAccionAdmin.EDITAR_RUTA -> acciones.puedeEditarRuta
+            ModoAccionAdmin.CANCELAR -> acciones.puedeCancelar
+        }
+        if (!valido) {
+            modoActivo = ModoAccionAdmin.NINGUNO
+        }
     }
 
     Card(
@@ -653,66 +758,53 @@ private fun TarjetaGestionAdmin(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val origenLabel = comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
-            val destinoLabel = comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
-            val dirOrigen = traslado.origen?.direccionSegura ?: "Origen"
-            val dirDestino = traslado.destino?.direccionSegura ?: "Destino"
-            val origenTxt = if (!origenLabel.isNullOrBlank() && !dirOrigen.contains(origenLabel, ignoreCase = true)) {
-                "$dirOrigen ($origenLabel)"
-            } else dirOrigen
-            val destinoTxt = if (!destinoLabel.isNullOrBlank() && !dirDestino.contains(destinoLabel, ignoreCase = true)) {
-                "$dirDestino ($destinoLabel)"
-            } else dirDestino
-
-            Text(
-                text = "#${traslado.id} · $origenTxt → $destinoTxt",
-                fontWeight = FontWeight.Bold
+            EncabezadoTarjetaTraslado(
+                trasladoId = traslado.id,
+                estado = traslado.estadoSeguro,
+                numeroVuelo = traslado.numeroVuelo
             )
-            Text(text = "Pasajeros: ${traslado.resumenPasajeros}")
-            if (!traslado.fechaHoraViaje.isNullOrBlank()) {
-                Text(text = "Inicio: ${FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje)}")
-            }
-            Text(text = "Conductor: $descripcionConductor")
-            Text(text = "Vehículo: $descripcionVehiculo")
-            if (!traslado.numeroVuelo.isNullOrBlank()) {
-                Text(text = "Vuelo: ${traslado.numeroVuelo}")
-            }
-            Text(
-                text = "Estado: ${traslado.estadoSeguro}",
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.Bold
+
+            BloqueRutaResumen(
+                origen = origenDisplay,
+                destino = destinoDisplay,
+                fechaInicio = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje),
+                fechaTermino = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado),
+                pasajeros = pasajerosDisplay,
+                conductor = descripcionConductor,
+                vehiculo = descripcionVehiculo
             )
 
             when (modoActivo) {
                 ModoAccionAdmin.NINGUNO -> {
-                    if (esAsignado) {
+                    if (acciones.puedeReasignar || acciones.puedeEditarRuta) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Button(
-                                onClick = {
-                                    errorReasignacion = ""
-                                    modoActivo = ModoAccionAdmin.REASIGNAR
-                                },
-                                enabled = !cargando,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Reasignar")
+                            if (acciones.puedeReasignar) {
+                                Button(
+                                    onClick = { modoActivo = ModoAccionAdmin.REASIGNAR },
+                                    enabled = !cargando,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Reasignar")
+                                }
                             }
-                            OutlinedButton(
-                                onClick = { modoActivo = ModoAccionAdmin.EDITAR_RUTA },
-                                enabled = !cargando,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Text("Editar Ruta")
+                            if (acciones.puedeEditarRuta) {
+                                OutlinedButton(
+                                    onClick = { modoActivo = ModoAccionAdmin.EDITAR_RUTA },
+                                    enabled = !cargando,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Editar Ruta")
+                                }
                             }
                         }
                     }
 
-                    if (puedeCancelar) {
+                    if (acciones.puedeCancelar) {
                         OutlinedButton(
                             onClick = { modoActivo = ModoAccionAdmin.CANCELAR },
                             enabled = !cargando,
@@ -724,84 +816,24 @@ private fun TarjetaGestionAdmin(
                 }
 
                 ModoAccionAdmin.REASIGNAR -> {
-                    Text(text = "Reasignar Conductor / Vehículo", fontWeight = FontWeight.Bold)
-                    if (errorReasignacion.isNotBlank()) {
-                        Text(
-                            text = errorReasignacion,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-
-                    SelectorDropdown(
-                        label = "Nuevo conductor activo",
-                        items = conductoresActivos,
-                        selectedItem = conductoresActivos.find { it.idUsuario == conductorSeleccionadoId },
-                        itemLabel = { FormHelpers.etiquetaConductor(it) },
-                        onSelect = {
-                            conductorSeleccionadoId = it.idUsuario
-                            errorReasignacion = ""
+                    FormularioAsignarConductorVehiculo(
+                        traslado = traslado,
+                        conductoresActivos = conductoresActivos,
+                        vehiculosActivos = vehiculosActivos,
+                        cargando = cargando,
+                        esReasignacion = true,
+                        onGuardar = { cId, vId, motivo, onSuccess ->
+                            onReasignar(cId, vId, motivo) {
+                                onSuccess()
+                                modoActivo = ModoAccionAdmin.NINGUNO
+                            }
                         },
-                        emptyText = "No hay conductores activos disponibles",
-                        enabled = !cargando
+                        onVolver = { modoActivo = ModoAccionAdmin.NINGUNO }
                     )
-
-                    SelectorDropdown(
-                        label = "Nuevo vehículo activo",
-                        items = vehiculosActivos,
-                        selectedItem = vehiculosActivos.find { it.id == vehiculoSeleccionadoId },
-                        itemLabel = { FormHelpers.etiquetaVehiculo(it) },
-                        onSelect = {
-                            vehiculoSeleccionadoId = it.id
-                            errorReasignacion = ""
-                        },
-                        emptyText = "No hay vehículos activos disponibles",
-                        enabled = !cargando
-                    )
-
-                    OutlinedTextField(
-                        value = motivoReasignacion,
-                        onValueChange = { motivoReasignacion = it },
-                        label = { Text("Motivo de reasignación (opcional)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val cId = conductorSeleccionadoId
-                                val vId = vehiculoSeleccionadoId
-                                if (cId == null || vId == null) {
-                                    errorReasignacion = "Selecciona conductor y vehículo activos."
-                                } else {
-                                    errorReasignacion = ""
-                                    onReasignar(cId, vId, motivoReasignacion.trim().ifBlank { null }) {
-                                        motivoReasignacion = ""
-                                        modoActivo = ModoAccionAdmin.NINGUNO
-                                    }
-                                }
-                            },
-                            enabled = !cargando && conductoresActivos.isNotEmpty() && vehiculosActivos.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Guardar")
-                        }
-                        OutlinedButton(
-                            onClick = { modoActivo = ModoAccionAdmin.NINGUNO },
-                            enabled = !cargando,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Volver")
-                        }
-                    }
                 }
 
                 ModoAccionAdmin.EDITAR_RUTA -> {
-                    FormularioEditarRutaAdmin(
+                    FormularioEditarRutaTraslado(
                         traslado = traslado,
                         comunas = comunas,
                         cargando = cargando,
@@ -815,11 +847,12 @@ private fun TarjetaGestionAdmin(
                 }
 
                 ModoAccionAdmin.CANCELAR -> {
-                    FormularioCancelarAdmin(
+                    FormularioCancelarTrasladoInline(
                         trasladoId = traslado.id,
                         cargando = cargando,
-                        onConfirmar = { motivo ->
+                        onConfirmar = { motivo, limpiarForm ->
                             onCancelar(motivo) {
+                                limpiarForm()
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },
@@ -833,229 +866,6 @@ private fun TarjetaGestionAdmin(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("Ver Timeline e Historial")
-            }
-        }
-    }
-}
-
-@Composable
-private fun FormularioEditarRutaAdmin(
-    traslado: TrasladoResponse,
-    comunas: List<ComunaDto>,
-    cargando: Boolean,
-    onGuardar: (Long, String, Long, String, String, String, String?, String?) -> Unit,
-    onVolver: () -> Unit
-) {
-    val parsedInicial = remember(traslado.id, traslado.fechaHoraViaje) {
-        FormHelpers.parsearFechaHoraLocal(traslado.fechaHoraViaje)
-    }
-    val duracionInicial = remember(traslado.id, traslado.fechaHoraViaje, traslado.fechaHoraTerminoEstimado) {
-        FormHelpers.calcularDuracionMinutos(traslado.fechaHoraViaje, traslado.fechaHoraTerminoEstimado, 60L)
-    }
-
-    var comunaOrigenId by rememberSaveable(traslado.id) { mutableStateOf(traslado.origen?.comunaId) }
-    var nuevoOrigen by rememberSaveable(traslado.id) { mutableStateOf(traslado.origen?.direccionSegura.orEmpty()) }
-    var comunaDestinoId by rememberSaveable(traslado.id) { mutableStateOf(traslado.destino?.comunaId) }
-    var nuevoDestino by rememberSaveable(traslado.id) { mutableStateOf(traslado.destino?.direccionSegura.orEmpty()) }
-    var fechaSeleccionada by remember(traslado.id) { mutableStateOf(parsedInicial?.first ?: LocalDate.now()) }
-    var horaSeleccionada by remember(traslado.id) { mutableStateOf(parsedInicial?.second ?: LocalTime.of(9, 0)) }
-    var duracionMinutos by rememberSaveable(traslado.id) { mutableStateOf(duracionInicial.toString()) }
-    var numeroVuelo by rememberSaveable(traslado.id) { mutableStateOf(traslado.numeroVuelo.orEmpty()) }
-    var motivoEdicion by rememberSaveable(traslado.id) { mutableStateOf("") }
-    var errorLocal by rememberSaveable(traslado.id) { mutableStateOf("") }
-
-    LaunchedEffect(comunas) {
-        val ids = comunas.map { it.idComuna }
-        comunaOrigenId = FormHelpers.resolverIdSeleccionado(comunaOrigenId, ids, traslado.origen?.comunaId)
-        comunaDestinoId = FormHelpers.resolverIdSeleccionado(comunaDestinoId, ids, traslado.destino?.comunaId)
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = "Editar Ruta / Horario", fontWeight = FontWeight.Bold)
-
-        if (errorLocal.isNotBlank()) {
-            Text(
-                text = errorLocal,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-
-        SelectorDropdown(
-            label = "Comuna Origen",
-            items = comunas,
-            selectedItem = comunas.find { it.idComuna == comunaOrigenId },
-            itemLabel = { FormHelpers.etiquetaComuna(it) },
-            onSelect = { comunaOrigenId = it.idComuna },
-            emptyText = "Cargando comunas...",
-            enabled = !cargando
-        )
-
-        OutlinedTextField(
-            value = nuevoOrigen,
-            onValueChange = { nuevoOrigen = it },
-            label = { Text("Dirección Origen") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        SelectorDropdown(
-            label = "Comuna Destino",
-            items = comunas,
-            selectedItem = comunas.find { it.idComuna == comunaDestinoId },
-            itemLabel = { FormHelpers.etiquetaComuna(it) },
-            onSelect = { comunaDestinoId = it.idComuna },
-            emptyText = "Cargando comunas...",
-            enabled = !cargando
-        )
-
-        OutlinedTextField(
-            value = nuevoDestino,
-            onValueChange = { nuevoDestino = it },
-            label = { Text("Dirección Destino") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        SelectorFechaHoraRow(
-            fechaSeleccionada = fechaSeleccionada,
-            horaSeleccionada = horaSeleccionada,
-            onFechaChange = { fechaSeleccionada = it },
-            onHoraChange = { horaSeleccionada = it },
-            enabled = !cargando
-        )
-
-        OutlinedTextField(
-            value = duracionMinutos,
-            onValueChange = { duracionMinutos = it.filter { ch -> ch.isDigit() } },
-            label = { Text("Duración estimada (minutos)") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-
-        OutlinedTextField(
-            value = numeroVuelo,
-            onValueChange = { numeroVuelo = it.take(FormHelpers.MAX_NUMERO_VUELO_LENGTH) },
-            label = { Text("Número de vuelo (opcional)") },
-            supportingText = {
-                Text("Déjalo vacío para limpiar el número de vuelo.")
-            },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-
-        OutlinedTextField(
-            value = motivoEdicion,
-            onValueChange = { motivoEdicion = it },
-            label = { Text("Motivo de edición (opcional)") },
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = {
-                    val cOrig = comunaOrigenId
-                    val cDest = comunaDestinoId
-                    val minutos = duracionMinutos.trim().toLongOrNull() ?: 0L
-                    val rangoIso = FormHelpers.construirRangoIsoConOffset(
-                        fecha = fechaSeleccionada,
-                        hora = horaSeleccionada,
-                        duracionMinutos = minutos
-                    )
-                    when {
-                        cOrig == null || cDest == null ->
-                            errorLocal = "Selecciona las comunas de origen y destino."
-                        nuevoOrigen.isBlank() || nuevoDestino.isBlank() ->
-                            errorLocal = "Completa las direcciones de origen y destino."
-                        rangoIso == null ->
-                            errorLocal = "La duración debe ser mayor a 0 minutos."
-                        else -> {
-                            errorLocal = ""
-                            onGuardar(
-                                cOrig,
-                                nuevoOrigen.trim(),
-                                cDest,
-                                nuevoDestino.trim(),
-                                rangoIso.first,
-                                rangoIso.second,
-                                FormHelpers.sanitizarNumeroVuelo(numeroVuelo),
-                                motivoEdicion.trim().ifBlank { null }
-                            )
-                        }
-                    }
-                },
-                enabled = !cargando,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Guardar Ruta")
-            }
-
-            OutlinedButton(
-                onClick = onVolver,
-                enabled = !cargando,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Volver")
-            }
-        }
-    }
-}
-
-@Composable
-private fun FormularioCancelarAdmin(
-    trasladoId: Long,
-    cargando: Boolean,
-    onConfirmar: (String) -> Unit,
-    onVolver: () -> Unit
-) {
-    var motivo by rememberSaveable(trasladoId) { mutableStateOf("") }
-    var errorLocal by rememberSaveable(trasladoId) { mutableStateOf("") }
-
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = "Cancelar Traslado", fontWeight = FontWeight.Bold)
-        if (errorLocal.isNotBlank()) {
-            Text(
-                text = errorLocal,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall
-            )
-        }
-        OutlinedTextField(
-            value = motivo,
-            onValueChange = {
-                motivo = it
-                if (errorLocal.isNotBlank()) errorLocal = ""
-            },
-            label = { Text("Motivo obligatorio de cancelación") },
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = {
-                    val limpio = motivo.trim()
-                    if (limpio.isBlank()) {
-                        errorLocal = "El motivo de cancelación es obligatorio."
-                    } else {
-                        errorLocal = ""
-                        onConfirmar(limpio)
-                    }
-                },
-                enabled = !cargando && motivo.isNotBlank(),
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Confirmar")
-            }
-            OutlinedButton(
-                onClick = onVolver,
-                enabled = !cargando,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("Volver")
             }
         }
     }

@@ -9,9 +9,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.aViaje
 import com.example.proyectobelmonte1.data.local.AppDatabase
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
+import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.model.Viaje
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
@@ -66,6 +69,7 @@ typealias QrViewModel = QRViewModel
 
 class QRViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val sessionManager = SessionManager.getInstance(application)
     private val viajeRepository: ViajeRepository
 
     var viajeActual by mutableStateOf<Viaje?>(null)
@@ -92,25 +96,45 @@ class QRViewModel(application: Application) : AndroidViewModel(application) {
     init {
         val viajeDao = AppDatabase.getDatabase(application).viajeDao()
         val apiService = try { RetrofitClient.apiService } catch (e: Exception) { null }
-        viajeRepository = ViajeRepository(viajeDao, apiService)
+        viajeRepository = ViajeRepository(
+            viajeDao = viajeDao,
+            apiService = apiService,
+            ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
+        )
     }
 
     fun cargarViajeParaQR(viajeId: Long) {
         viewModelScope.launch {
-            val local = viajeRepository.obtenerViajeLocalPorId(viajeId)
-            viajeActual = local
-            val api = try { RetrofitClient.apiService } catch (e: Exception) { null }
-            if (api == null) {
-                esOffline = true
-                mensajeVerificacion = "Firma válida, estado sin verificar"
-                seccionEvaluaciones = "Sin evaluaciones disponibles"
-            } else {
-                esOffline = false
-                mensajeVerificacion = "Viaje verificado con el servidor"
-                seccionEvaluaciones = "Evaluación del conductor disponible (5.0 ★)"
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
+            var viaje = viajeRepository.obtenerViajeLocalPorId(viajeId, ownerId)
+            viajeActual = viaje
+
+            when (val res = viajeRepository.obtenerTrasladoPorId(viajeId, ownerId)) {
+                is Resultado.Exito -> {
+                    viaje = res.datos.aViaje(ownerId)
+                    viajeActual = viaje
+                    esOffline = false
+                    mensajeVerificacion = "Viaje verificado con el servidor"
+                    seccionEvaluaciones = "Evaluación del conductor disponible (5.0 ★)"
+                }
+                is Resultado.ErrorRed -> {
+                    esOffline = true
+                    mensajeVerificacion = "Firma válida, estado sin verificar (modo offline)"
+                    seccionEvaluaciones = "Sin evaluaciones disponibles"
+                }
+                else -> {
+                    esOffline = viaje == null
+                    mensajeVerificacion = if (viaje != null) {
+                        "Datos locales disponibles, no se pudo verificar con el servidor"
+                    } else {
+                        "No se encontró el traslado para generar QR"
+                    }
+                    seccionEvaluaciones = "Sin evaluaciones disponibles"
+                }
             }
 
-            local?.let { v ->
+            viaje?.let { v ->
                 generarCodigoQR("BELMONTE-TRSLD-${v.id}-${v.pasajero}")
             }
         }

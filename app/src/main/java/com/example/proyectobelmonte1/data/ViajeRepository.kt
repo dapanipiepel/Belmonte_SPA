@@ -53,7 +53,13 @@ class ViajeRepository(
         ownerUserId: Long = ownerUserIdProvider()
     ): Long {
         val targetOwner = if (viaje.ownerUserId > 0L) viaje.ownerUserId else ownerUserId
+        if (targetOwner <= 0L) return -1L
         return viajeDao.insertarViaje(viaje.copy(ownerUserId = targetOwner))
+    }
+
+    suspend fun limpiarCacheUsuario(ownerUserId: Long = ownerUserIdProvider()) {
+        if (ownerUserId <= 0L) return
+        viajeDao.eliminarViajesDeUsuario(ownerUserId)
     }
 
     suspend fun limpiarCacheLocal() {
@@ -72,7 +78,11 @@ class ViajeRepository(
             if (response.isSuccessful) {
                 val lista = response.body() ?: emptyList()
                 if (ownerUserId > 0L) {
-                    viajeDao.sincronizarViajes(ownerUserId, lista.map { it.aViaje(ownerUserId) })
+                    if (lista.isEmpty()) {
+                        limpiarCacheUsuario(ownerUserId)
+                    } else {
+                        viajeDao.sincronizarViajes(ownerUserId, lista.map { it.aViaje(ownerUserId) })
+                    }
                 }
                 Resultado.Exito(lista)
             } else {
@@ -120,10 +130,20 @@ class ViajeRepository(
                 }
                 Resultado.Exito(traslado)
             } else {
+                if (response.code() == 404 && ownerUserId > 0L) {
+                    viajeDao.obtenerViajePorId(ownerUserId, trasladoId)?.let { obsoleto ->
+                        viajeDao.eliminarViaje(obsoleto)
+                    }
+                }
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
         } catch (_: IOException) {
-            Resultado.ErrorRed("Sin conexión a internet para consultar el traslado.")
+            val local = if (ownerUserId > 0L) viajeDao.obtenerViajePorId(ownerUserId, trasladoId) else null
+            if (local != null) {
+                Resultado.ErrorRed("Sin conexión. Mostrando detalle guardado en caché.")
+            } else {
+                Resultado.ErrorRed("Sin conexión a internet para consultar el traslado.")
+            }
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado")
         }

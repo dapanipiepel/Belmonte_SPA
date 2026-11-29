@@ -107,6 +107,7 @@ fun AppNavigation(
                 viajeId = viajeId,
                 viajeViewModel = viajeViewModel,
                 navController = navController,
+                userRole = userRole,
                 onVolver = { navController.popBackStack() }
             )
         }

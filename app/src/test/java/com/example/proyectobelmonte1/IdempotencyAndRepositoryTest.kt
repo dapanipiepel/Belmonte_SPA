@@ -293,6 +293,148 @@ class IdempotencyAndRepositoryTest {
     }
 
     @Test
+    fun cacheRoomV3ResisteErroresDeRedYRespuestaVacia200SoloLimpiaOwnerUserIdConsultado() = runBlocking {
+        val dao = FakeViajeDao()
+        val adminId = 6L
+        val solicitanteId = 7L
+        val conductorId = 8L
+
+        var modoSolicitante = "CON_DATOS"
+        val apiSolicitante = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> = when (modoSolicitante) {
+                "CON_DATOS" -> Response.success(listOf(trasladoEjemplo(20L), trasladoEjemplo(21L)))
+                "VACIO" -> Response.success(emptyList())
+                "ERROR_500" -> Response.error(
+                    500,
+                    """{"error":"Fallo interno"}""".toResponseBody("application/json".toMediaType())
+                )
+                else -> throw IOException("Sin red")
+            }
+        }
+        val apiAdmin = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoEjemplo(10L), trasladoEjemplo(20L)))
+        }
+        val apiConductor = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoEjemplo(30L)))
+        }
+
+        val repoAdmin = ViajeRepository(dao, apiAdmin, ownerUserIdProvider = { adminId })
+        val repoSol = ViajeRepository(dao, apiSolicitante, ownerUserIdProvider = { solicitanteId })
+        val repoCond = ViajeRepository(dao, apiConductor, ownerUserIdProvider = { conductorId })
+
+        assertTrue(repoAdmin.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertTrue(repoSol.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertTrue(repoCond.obtenerTrasladosRemotos() is Resultado.Exito)
+
+        // Error de red (IOException) preserva la caché de solicitante y no toca a admin ni conductor
+        modoSolicitante = "OFFLINE"
+        val resOffline = repoSol.obtenerTrasladosRemotos()
+        assertTrue(resOffline is Resultado.ErrorRed)
+        assertEquals(listOf(20L, 21L), repoSol.obtenerViajesLocales().map { it.id }.sorted())
+        assertEquals(listOf(10L, 20L), repoAdmin.obtenerViajesLocales().map { it.id }.sorted())
+        assertEquals(listOf(30L), repoCond.obtenerViajesLocales().map { it.id })
+
+        // Error de servidor (500) también preserva la caché local del usuario
+        modoSolicitante = "ERROR_500"
+        val res500 = repoSol.obtenerTrasladosRemotos()
+        assertTrue(res500 is Resultado.ErrorNegocio)
+        assertEquals(listOf(20L, 21L), repoSol.obtenerViajesLocales().map { it.id }.sorted())
+
+        // Respuesta 200 con lista vacía ([]) limpia ÚNICAMENTE ownerUserId = solicitanteId
+        modoSolicitante = "VACIO"
+        val resVacio = repoSol.obtenerTrasladosRemotos()
+        assertTrue(resVacio is Resultado.Exito)
+        assertTrue(repoSol.obtenerViajesLocales().isEmpty())
+        assertEquals(listOf(10L, 20L), repoAdmin.obtenerViajesLocales().map { it.id }.sorted())
+        assertEquals(listOf(30L), repoCond.obtenerViajesLocales().map { it.id })
+
+        // Protección contra escrituras huérfanas con ownerUserId <= 0L
+        val repoSinSesion = ViajeRepository(dao, apiAdmin, ownerUserIdProvider = { 0L })
+        val inserted = repoSinSesion.guardarViajeLocal(
+            Viaje(
+                id = 999L,
+                ownerUserId = 0L,
+                pasajero = "Huérfano",
+                fecha = "2026-11-29",
+                hora = "10:00",
+                origen = "A",
+                destino = "B"
+            )
+        )
+        assertEquals(-1L, inserted)
+        assertTrue(dao.obtenerViajes(0L).isEmpty())
+    }
+
+    @Test
+    fun editarRutaConNumeroVueloNullYCancelarActualizanCacheRoomV3Consistentemente() = runBlocking {
+        val dao = FakeViajeDao()
+        val adminId = 6L
+        val otroUsuarioId = 8L
+
+        // Sembrar mismo trasladoId para dos usuarios distintos
+        val inicial = trasladoEjemplo(40L)
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(inicial))
+
+            override suspend fun editarRutaTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: EditarTrasladoRequest
+            ): Response<TrasladoResponse> = Response.success(
+                inicial.copy(
+                    origen = UbicacionResponseDto(1L, request.origen.comunaId, request.origen.direccion),
+                    destino = UbicacionResponseDto(2L, request.destino.comunaId, request.destino.direccion),
+                    fechaHoraViaje = request.fechaHoraViaje,
+                    fechaHoraTerminoEstimado = request.fechaHoraTerminoEstimado,
+                    numeroVuelo = request.numeroVuelo
+                )
+            )
+
+            override suspend fun cancelarTraslado(
+                id: Long,
+                idempotencyKey: String,
+                request: CancelarTrasladoRequest
+            ): Response<TrasladoResponse> = Response.success(
+                inicial.copy(numeroVuelo = null, estado = "CANCELADO")
+            )
+        }
+
+        val repoAdmin = ViajeRepository(dao, api, ownerUserIdProvider = { adminId })
+        val repoOtro = ViajeRepository(dao, api, ownerUserIdProvider = { otroUsuarioId })
+
+        assertTrue(repoAdmin.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertTrue(repoOtro.obtenerTrasladosRemotos() is Resultado.Exito)
+        assertEquals("LA2401", repoAdmin.obtenerViajeLocalPorId(40L)?.numeroVuelo)
+
+        // Editar ruta limpiando numeroVuelo a null actualiza Room v3 para admin sin afectar al otro usuario
+        val resEdit = repoAdmin.editarRuta(
+            40L,
+            EditarTrasladoRequest(
+                origen = UbicacionRequestDto(2L, "Nueva Av. 500"),
+                destino = UbicacionRequestDto(4L, "Aeropuerto Terminal 2"),
+                fechaHoraViaje = "2026-11-29T12:00:00-03:00",
+                fechaHoraTerminoEstimado = "2026-11-29T13:00:00-03:00",
+                numeroVuelo = null,
+                motivo = "Limpieza de vuelo"
+            )
+        )
+        assertTrue(resEdit is Resultado.Exito)
+        val localAdminEditado = repoAdmin.obtenerViajeLocalPorId(40L)
+        assertEquals("Nueva Av. 500", localAdminEditado?.origen)
+        assertEquals(null, localAdminEditado?.numeroVuelo)
+        assertEquals("LA2401", repoOtro.obtenerViajeLocalPorId(40L)?.numeroVuelo)
+
+        // Cancelar traslado actualiza el estado en caché Room v3
+        val resCancel = repoAdmin.cancelarTraslado(40L, "Cancelación operativa")
+        assertTrue(resCancel is Resultado.Exito)
+        assertEquals(EstadoViaje.CANCELADO, repoAdmin.obtenerViajeLocalPorId(40L)?.estado)
+        assertEquals(EstadoViaje.ASIGNADO, repoOtro.obtenerViajeLocalPorId(40L)?.estado)
+    }
+
+    @Test
     fun authRepositoryRenuevaRevocaSesionesYFlujosDeCuenta() = runBlocking {
         val persistence = FakeSessionPersistence()
         var renovarDevuelve401 = false

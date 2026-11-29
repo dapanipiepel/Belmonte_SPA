@@ -33,6 +33,7 @@ import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
+import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -92,6 +93,17 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
     var historial by mutableStateOf<List<HistorialTrasladoDto>>(emptyList())
         private set
 
+    var historialTrasladoId by mutableStateOf<Long?>(null)
+        private set
+
+    var usandoCacheOffline by mutableStateOf(false)
+        private set
+
+    var rolUsuarioActual by mutableStateOf("")
+        private set
+
+    private var ownerUserIdActivo: Long = 0L
+
     var cargando by mutableStateOf(false)
         private set
 
@@ -140,7 +152,30 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         pasajerosConocidos = mapa
     }
 
+    private fun asegurarAislamientoUsuario(ownerId: Long, rol: String) {
+        rolUsuarioActual = TrasladoUiRules.normalizarRol(rol)
+        if (ownerUserIdActivo != 0L && ownerId > 0L && ownerUserIdActivo != ownerId) {
+            traslados = emptyList()
+            trasladoDetalle = null
+            viajesLocales = emptyList()
+            conductoresActivos = emptyList()
+            pasajerosEncontrados = emptyList()
+            pasajerosConocidos = emptyMap()
+            historial = emptyList()
+            historialTrasladoId = null
+            usandoCacheOffline = false
+        }
+        if (ownerId > 0L) {
+            ownerUserIdActivo = ownerId
+        }
+    }
+
+    fun historialPara(trasladoId: Long): List<HistorialTrasladoDto> =
+        if (historialTrasladoId == trasladoId) historial else emptyList()
+
     fun limpiarEstado() {
+        ownerUserIdActivo = 0L
+        rolUsuarioActual = ""
         traslados = emptyList()
         trasladoDetalle = null
         viajesLocales = emptyList()
@@ -156,6 +191,8 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         pasajerosEncontrados = emptyList()
         pasajerosConocidos = emptyMap()
         historial = emptyList()
+        historialTrasladoId = null
+        usandoCacheOffline = false
         cargando = false
         mensaje = ""
         viewModelScope.launch {
@@ -172,48 +209,104 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             if (session == null || !session.esActiva) {
                 return@launch
             }
-            val ownerId = session.idUsuario
-
+            asegurarAislamientoUsuario(session.idUsuario, session.rol)
             cargando = true
-            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+            cargarDatosInterno(
+                ownerId = session.idUsuario,
+                incluirFlotaInactiva = incluirFlotaInactiva,
+                cargarConductores = cargarConductores
+            )
+            cargando = false
+        }
+    }
 
-            when (val res = viajeRepository.obtenerTrasladosRemotos(ownerId)) {
+    private suspend fun cargarDatosInterno(
+        ownerId: Long,
+        incluirFlotaInactiva: Boolean = false,
+        cargarConductores: Boolean = false
+    ) {
+        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+
+        when (val res = viajeRepository.obtenerTrasladosRemotos(ownerId)) {
+            is Resultado.Exito -> {
+                traslados = res.datos
+                viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                usandoCacheOffline = false
+                trasladoDetalle?.let { actual ->
+                    res.datos.find { it.id == actual.id }?.let { trasladoDetalle = it }
+                }
+            }
+            is Resultado.ErrorRed -> {
+                publicarMensaje(res.mensaje)
+                viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                usandoCacheOffline = traslados.isEmpty() && viajesLocales.isNotEmpty()
+            }
+            is Resultado.ErrorNegocio -> {
+                if (!res.sesionExpirada) {
+                    publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
+                }
+                usandoCacheOffline = traslados.isEmpty() && viajesLocales.isNotEmpty()
+            }
+            is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+            is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+        }
+
+        cargarVehiculosInterno(soloActivos = !incluirFlotaInactiva)
+        if (cargarConductores) {
+            cargarConductoresActivosInterno()
+        }
+    }
+
+    private suspend fun aplicarTrasladoActualizado(
+        actualizado: TrasladoResponse,
+        ownerId: Long
+    ) {
+        traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, actualizado)
+        if (trasladoDetalle?.id == actualizado.id) {
+            trasladoDetalle = actualizado
+        }
+        if (ownerId > 0L) {
+            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+        }
+        usandoCacheOffline = false
+        if (historialTrasladoId == actualizado.id) {
+            when (val hist = viajeRepository.obtenerHistorial(actualizado.id)) {
                 is Resultado.Exito -> {
-                    traslados = res.datos
-                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                    historial = hist.datos
+                    historialTrasladoId = actualizado.id
                 }
-                is Resultado.ErrorRed -> {
-                    publicarMensaje(res.mensaje)
-                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
-                }
-                is Resultado.ErrorNegocio -> {
-                    if (!res.sesionExpirada) {
-                        publicarMensaje("Error (${res.codigo}): ${res.mensaje}")
-                    }
-                }
+                else -> Unit
+            }
+        }
+    }
+
+    private suspend fun cargarVehiculosInterno(soloActivos: Boolean? = true) {
+        vehiculoRepository?.let { repo ->
+            when (val res = repo.obtenerVehiculos(soloActivos)) {
+                is Resultado.Exito -> vehiculos = res.datos
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
                 is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
                 is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
+        }
+    }
 
-            cargarVehiculos(soloActivos = !incluirFlotaInactiva)
-            if (cargarConductores) {
-                cargarConductoresActivos()
+    private suspend fun cargarConductoresActivosInterno() {
+        catalogoRepository?.let { repo ->
+            when (val res = repo.obtenerConductoresActivos()) {
+                is Resultado.Exito -> conductoresActivos = res.datos
+                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
-            cargando = false
         }
     }
 
     fun cargarVehiculos(soloActivos: Boolean? = true) {
         viewModelScope.launch {
-            vehiculoRepository?.let { repo ->
-                when (val res = repo.obtenerVehiculos(soloActivos)) {
-                    is Resultado.Exito -> vehiculos = res.datos
-                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
-                }
-            }
+            cargarVehiculosInterno(soloActivos)
         }
     }
 
@@ -354,15 +447,7 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cargarConductoresActivos() {
         viewModelScope.launch {
-            catalogoRepository?.let { repo ->
-                when (val res = repo.obtenerConductoresActivos()) {
-                    is Resultado.Exito -> conductoresActivos = res.datos
-                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
-                }
-            }
+            cargarConductoresActivosInterno()
         }
     }
 
@@ -392,22 +477,64 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val session = sessionManager.esperarInicializacion()
             val ownerId = session?.idUsuario ?: 0L
+            val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
+            if (session != null) {
+                asegurarAislamientoUsuario(ownerId, session.rol)
+            }
+
+            if (trasladoDetalle?.id != trasladoId) {
+                trasladoDetalle = traslados.find { it.id == trasladoId }
+            }
+            if (historialTrasladoId != trasladoId) {
+                historial = emptyList()
+                historialTrasladoId = trasladoId
+            }
+
             cargando = true
+            if (ownerId > 0L && viajesLocales.none { it.id == trasladoId }) {
+                viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+            }
             if (comunas.isEmpty()) {
                 cargarComunas()
             }
             if (vehiculos.isEmpty()) {
-                cargarVehiculos(soloActivos = session?.rol.equals("ADMINISTRADOR", ignoreCase = true).not())
+                cargarVehiculosInterno(soloActivos = !esAdmin)
             }
+            if (esAdmin && conductoresActivos.isEmpty()) {
+                cargarConductoresActivosInterno()
+            }
+
             when (val res = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)) {
-                is Resultado.Exito -> trasladoDetalle = res.datos
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                is Resultado.Exito -> {
+                    trasladoDetalle = res.datos
+                    traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, res.datos)
+                    if (ownerId > 0L) {
+                        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                    }
+                    usandoCacheOffline = false
+                }
+                is Resultado.ErrorRed -> {
+                    publicarMensaje(res.mensaje)
+                    if (ownerId > 0L) {
+                        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                    }
+                    usandoCacheOffline = trasladoDetalle == null && viajesLocales.any { it.id == trasladoId }
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (res.codigo == 404 && ownerId > 0L) {
+                        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                    }
+                    if (!res.sesionExpirada) publicarMensaje(res.mensaje)
+                }
                 is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
                 is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
             }
+
             when (val hist = viajeRepository.obtenerHistorial(trasladoId)) {
-                is Resultado.Exito -> historial = hist.datos
+                is Resultado.Exito -> {
+                    historial = hist.datos
+                    historialTrasladoId = trasladoId
+                }
                 is Resultado.ErrorRed -> publicarMensaje(hist.mensaje)
                 is Resultado.ErrorNegocio -> if (!hist.sesionExpirada) publicarMensaje(hist.mensaje)
                 is Resultado.OperacionPendiente -> publicarMensaje(hist.mensaje)
@@ -421,7 +548,10 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             cargando = true
             when (val res = viajeRepository.obtenerHistorial(trasladoId)) {
-                is Resultado.Exito -> historial = res.datos
+                is Resultado.Exito -> {
+                    historial = res.datos
+                    historialTrasladoId = trasladoId
+                }
                 is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
                 is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
                 is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
@@ -447,6 +577,8 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
             cargando = true
             val req = CrearTrasladoRequest(
                 origen = UbicacionRequestDto(
@@ -468,8 +600,11 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = viajeRepository.crearTraslado(req)) {
                 is Resultado.Exito -> {
+                    aplicarTrasladoActualizado(res.datos, ownerId)
                     publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
-                    cargarDatos()
+                    if (ownerId > 0L) {
+                        cargarDatosInterno(ownerId = ownerId)
+                    }
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
@@ -489,11 +624,20 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
             cargando = true
             when (val res = viajeRepository.asignarTraslado(trasladoId, conductorId, vehiculoId, motivo)) {
                 is Resultado.Exito -> {
+                    aplicarTrasladoActualizado(res.datos, ownerId)
                     publicarMensaje("Traslado asignado correctamente")
-                    cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                    if (ownerId > 0L) {
+                        cargarDatosInterno(
+                            ownerId = ownerId,
+                            incluirFlotaInactiva = true,
+                            cargarConductores = true
+                        )
+                    }
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
@@ -516,6 +660,9 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
+            val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
             val req = EditarTrasladoRequest(
                 origen = origen,
@@ -527,8 +674,15 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
             )
             when (val res = viajeRepository.editarRuta(trasladoId, req)) {
                 is Resultado.Exito -> {
+                    aplicarTrasladoActualizado(res.datos, ownerId)
                     publicarMensaje("Ruta editada correctamente")
-                    cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                    if (ownerId > 0L) {
+                        cargarDatosInterno(
+                            ownerId = ownerId,
+                            incluirFlotaInactiva = esAdmin,
+                            cargarConductores = esAdmin
+                        )
+                    }
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
@@ -547,11 +701,21 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
+            val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
             when (val res = viajeRepository.cambiarEstado(trasladoId, nuevoEstado.name, motivo)) {
                 is Resultado.Exito -> {
-                    publicarMensaje("Estado actualizado a ${nuevoEstado.name}")
-                    cargarDatos()
+                    aplicarTrasladoActualizado(res.datos, ownerId)
+                    publicarMensaje("Estado actualizado a ${TrasladoUiRules.etiquetaEstado(res.datos.estadoSeguro)}")
+                    if (ownerId > 0L) {
+                        cargarDatosInterno(
+                            ownerId = ownerId,
+                            incluirFlotaInactiva = esAdmin,
+                            cargarConductores = esAdmin
+                        )
+                    }
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> {
@@ -573,14 +737,21 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            val ownerId = session?.idUsuario ?: 0L
+            val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
             when (val res = viajeRepository.cancelarTraslado(trasladoId, motivo)) {
                 is Resultado.Exito -> {
+                    aplicarTrasladoActualizado(res.datos, ownerId)
                     publicarMensaje("Traslado cancelado")
-                    cargarDatos(
-                        incluirFlotaInactiva = incluirFlotaInactiva,
-                        cargarConductores = cargarConductores
-                    )
+                    if (ownerId > 0L) {
+                        cargarDatosInterno(
+                            ownerId = ownerId,
+                            incluirFlotaInactiva = incluirFlotaInactiva || esAdmin,
+                            cargarConductores = cargarConductores || esAdmin
+                        )
+                    }
                     onSuccess()
                 }
                 is Resultado.ErrorRed -> publicarMensaje("Se requiere conexión a internet para cancelar el traslado.")
