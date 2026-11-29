@@ -937,7 +937,7 @@ private fun FormularioEditarRutaAdmin(
             onValueChange = { numeroVuelo = it.take(FormHelpers.MAX_NUMERO_VUELO_LENGTH) },
             label = { Text("Número de vuelo (opcional)") },
             supportingText = {
-                Text("Se envía sanitizado según contrato; viajes-service actualmente conserva el vuelo original en BD.")
+                Text("Déjalo vacío para limpiar el número de vuelo.")
             },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
