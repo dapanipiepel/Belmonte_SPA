@@ -260,6 +260,7 @@ fun ConductorScreen(
                             estado = t.estadoSeguro,
                             numeroVuelo = t.numeroVuelo,
                             cargando = viajeViewModel.cargando,
+                            modoOffline = viajeViewModel.usandoCacheOffline,
                             onCambiarEstado = { nuevoEstado, motivo ->
                                 viajeViewModel.cambiarEstado(t.id, nuevoEstado, motivo)
                             },
