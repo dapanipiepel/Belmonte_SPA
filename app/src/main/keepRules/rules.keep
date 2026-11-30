@@ -30,3 +30,10 @@
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }
+
+# Conservar servicio FCM y clases de mensajería Firebase
+-keep class com.example.proyectobelmonte1.service.BelmonteFirebaseMessagingService {
+    <init>(...);
+}
+-keep class com.google.firebase.messaging.** { *; }
+

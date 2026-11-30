@@ -95,11 +95,15 @@ class SessionManager internal constructor(
     private val _avisoSesionExpirada = MutableStateFlow<String?>(null)
     val avisoSesionExpirada: StateFlow<String?> = _avisoSesionExpirada.asStateFlow()
 
+    private val _fcmToken = MutableStateFlow<String?>(null)
+    val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
+
     @Volatile
     private var cachedSession: UserSession? = null
 
     companion object {
         private val KEY_ENCRYPTED_SESSION = stringPreferencesKey("encrypted_session_v1")
+        private val KEY_FCM_TOKEN = stringPreferencesKey("fcm_token_v1")
         private val BEARER_PREFIX_REGEX = Regex("^bearer\\s+", RegexOption.IGNORE_CASE)
         const val MOTIVO_SESION_EXPIRADA_DEFAULT =
             "Tu sesión expiró o fue revocada. Inicia sesión nuevamente."
@@ -163,6 +167,14 @@ class SessionManager internal constructor(
     }
 
     private suspend fun aplicarPreferencias(preferences: Preferences) {
+        val rawFcm = preferences[KEY_FCM_TOKEN]
+        if (!rawFcm.isNullOrBlank()) {
+            val plainFcm = cipher.decrypt(rawFcm)
+            _fcmToken.value = plainFcm?.trim()?.ifEmpty { null }
+        } else {
+            _fcmToken.value = null
+        }
+
         val raw = preferences[KEY_ENCRYPTED_SESSION]
         if (raw.isNullOrBlank()) {
             cachedSession = null
@@ -173,7 +185,7 @@ class SessionManager internal constructor(
         if (plain.isNullOrBlank()) {
             cachedSession = null
             _sessionState.value = null
-            appContext.dataStore.edit { it.clear() }
+            appContext.dataStore.edit { it.remove(KEY_ENCRYPTED_SESSION) }
             return
         }
         val parsed = try {
@@ -184,7 +196,7 @@ class SessionManager internal constructor(
         if (parsed == null || parsed.accessToken.isBlank()) {
             cachedSession = null
             _sessionState.value = null
-            appContext.dataStore.edit { it.clear() }
+            appContext.dataStore.edit { it.remove(KEY_ENCRYPTED_SESSION) }
         } else {
             cachedSession = parsed
             _sessionState.value = parsed
@@ -215,6 +227,23 @@ class SessionManager internal constructor(
     }
 
     fun getCurrentSession(): UserSession? = cachedSession
+
+    fun getFcmToken(): String? = _fcmToken.value
+
+    suspend fun guardarFcmToken(token: String) {
+        val trimmed = token.trim()
+        _fcmToken.value = trimmed.ifEmpty { null }
+        try {
+            appContext.dataStore.edit { preferences ->
+                if (trimmed.isEmpty()) {
+                    preferences.remove(KEY_FCM_TOKEN)
+                } else {
+                    val encrypted = cipher.encrypt(trimmed)
+                    preferences[KEY_FCM_TOKEN] = encrypted
+                }
+            }
+        } catch (_: Exception) {}
+    }
 
     fun consumirAvisoSesionExpirada() {
         _avisoSesionExpirada.value = null
@@ -255,7 +284,6 @@ class SessionManager internal constructor(
         cachedSession = normalizada
         _sessionState.value = normalizada
         appContext.dataStore.edit { preferences ->
-            preferences.clear()
             preferences[KEY_ENCRYPTED_SESSION] = encrypted
         }
         if (!hydrated.isCompleted) {
@@ -267,7 +295,7 @@ class SessionManager internal constructor(
         cachedSession = null
         _sessionState.value = null
         appContext.dataStore.edit { preferences ->
-            preferences.clear()
+            preferences.remove(KEY_ENCRYPTED_SESSION)
         }
     }
 

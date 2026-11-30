@@ -751,5 +751,7 @@ class QrSignedVerificationTest {
         override suspend fun obtenerClavesQr(): Response<QrJwksResponse> = TODO()
         override suspend fun emitirQrTraslado(id: Long): Response<EmitirQrResponse> = TODO()
         override suspend fun verificarQrTraslado(id: Long, request: VerificarQrRequest): Response<VerificarQrResponse> = TODO()
+        override suspend fun registrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
+        override suspend fun desregistrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
     }
 }

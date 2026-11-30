@@ -6,6 +6,7 @@ import com.example.proyectobelmonte1.data.remote.dto.ActivarCuentaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacionRequest
 import com.example.proyectobelmonte1.data.remote.dto.LoginRequest
 import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
+import com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionResponse
 import com.example.proyectobelmonte1.data.remote.dto.SesionesResponse
@@ -172,6 +173,42 @@ class AuthRepository(
             Resultado.ErrorRed("Sin conexión al actualizar la contraseña.")
         } catch (e: Exception) {
             Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al actualizar la contraseña.")
+        }
+    }
+
+    suspend fun registrarDispositivo(token: String): Resultado<MensajeResponse> {
+        if (token.isBlank()) return Resultado.Exito(MensajeResponse("Token vacío."))
+        return try {
+            val response = apiService.registrarDispositivo(
+                RegistrarDispositivoRequest(token = token.trim(), plataforma = "ANDROID")
+            )
+            if (response.isSuccessful) {
+                Resultado.Exito(response.body() ?: MensajeResponse("Dispositivo registrado."))
+            } else {
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al registrar dispositivo.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al registrar dispositivo.")
+        }
+    }
+
+    suspend fun desregistrarDispositivo(token: String): Resultado<MensajeResponse> {
+        if (token.isBlank()) return Resultado.Exito(MensajeResponse("Token vacío."))
+        return try {
+            val response = apiService.desregistrarDispositivo(
+                RegistrarDispositivoRequest(token = token.trim(), plataforma = "ANDROID")
+            )
+            if (response.isSuccessful) {
+                Resultado.Exito(response.body() ?: MensajeResponse("Dispositivo desregistrado."))
+            } else {
+                Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al desregistrar dispositivo.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al desregistrar dispositivo.")
         }
     }
 }

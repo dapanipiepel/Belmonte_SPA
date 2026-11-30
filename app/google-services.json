@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "950808503038",
+    "project_id": "belmonte-spa",
+    "storage_bucket": "belmonte-spa.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:950808503038:android:18efb7fbf50056cd477baf",
+        "android_client_info": {
+          "package_name": "com.example.proyectobelmonte1"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCEm_ks1pMGyQ5UpsQ-V_OgtBnku2lKKXA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

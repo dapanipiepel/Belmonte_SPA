@@ -499,5 +499,7 @@ class AdminUsuariosP43Test {
         override suspend fun obtenerClavesQr(): Response<com.example.proyectobelmonte1.data.remote.dto.QrJwksResponse> = TODO()
         override suspend fun emitirQrTraslado(id: Long): Response<com.example.proyectobelmonte1.data.remote.dto.EmitirQrResponse> = TODO()
         override suspend fun verificarQrTraslado(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.VerificarQrRequest): Response<com.example.proyectobelmonte1.data.remote.dto.VerificarQrResponse> = TODO()
+        override suspend fun registrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
+        override suspend fun desregistrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
     }
 }

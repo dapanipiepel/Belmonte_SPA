@@ -47,6 +47,7 @@ import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
+import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacionesSiCorresponde
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
@@ -64,6 +65,8 @@ fun ConductorScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("CONDUCTOR") }
+
+    SolicitarPermisoNotificacionesSiCorresponde()
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()

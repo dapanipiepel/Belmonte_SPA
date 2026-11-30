@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.Resultado
+import com.example.proyectobelmonte1.data.fcm.FcmTokenManager
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.data.session.UserSession
@@ -80,6 +81,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     sesionAutenticada = res.datos
                     contrasena = ""
                     cargando = false
+                    FcmTokenManager.sincronizarToken(sessionManager, repo, viewModelScope)
                     onExito(res.datos)
                 }
                 is Resultado.ErrorNegocio -> {

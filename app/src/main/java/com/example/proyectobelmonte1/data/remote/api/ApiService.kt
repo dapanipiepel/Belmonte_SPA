@@ -37,6 +37,7 @@ import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.PersonaDetalleDto
 import com.example.proyectobelmonte1.data.remote.dto.QrJwksResponse
+import com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest
 import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionesPersonaResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
@@ -60,6 +61,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.Header
 import retrofit2.http.Headers
 import retrofit2.http.PATCH
@@ -396,4 +398,16 @@ interface ApiService {
         @Path("id") id: Long,
         @Body request: VerificarQrRequest
     ): Response<VerificarQrResponse>
+
+    // --- NOTIFICACIONES PUSH Y DISPOSITIVOS (usuarios-service) ---
+
+    @POST("api/dispositivos")
+    suspend fun registrarDispositivo(
+        @Body request: RegistrarDispositivoRequest
+    ): Response<MensajeResponse>
+
+    @HTTP(method = "DELETE", path = "api/dispositivos", hasBody = true)
+    suspend fun desregistrarDispositivo(
+        @Body request: RegistrarDispositivoRequest
+    ): Response<MensajeResponse>
 }

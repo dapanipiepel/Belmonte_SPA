@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.Resultado
+import com.example.proyectobelmonte1.data.fcm.FcmTokenManager
 import com.example.proyectobelmonte1.data.remote.dto.ResumenSesionDto
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.data.session.UserSession
@@ -79,6 +80,15 @@ class AuthViewModel(
         _userEmail.value = email
         _userRole.value = role.uppercase()
         _userName.value = nombre
+        sincronizarFcmToken()
+    }
+
+    fun sincronizarFcmToken() {
+        FcmTokenManager.sincronizarToken(
+            sessionManager = sessionManager,
+            authRepository = authRepository,
+            scope = viewModelScope
+        )
     }
 
     fun consumirAvisoSesionExpirada() {
@@ -125,6 +135,7 @@ class AuthViewModel(
                 is Resultado.Exito -> {
                     mensajeSesiones = "Sesión renovada correctamente."
                     sesionActualId = res.datos.sesionId
+                    sincronizarFcmToken()
                     cargarSesionesActivas()
                 }
                 is Resultado.ErrorRed -> {
@@ -218,11 +229,21 @@ class AuthViewModel(
     fun cerrarSesion(onCerrada: () -> Unit = {}) {
         viewModelScope.launch {
             try {
+                val fcmToken = sessionManager.getFcmToken()
+                if (!fcmToken.isNullOrBlank() && authRepository != null) {
+                    try {
+                        authRepository.desregistrarDispositivo(fcmToken)
+                    } catch (_: Throwable) {
+                        // Tolera fallos de red o backend no desplegado sin bloquear el cierre de sesión
+                    }
+                }
                 if (authRepository != null) {
                     authRepository.logout()
                 } else {
                     sessionManager.cerrarSesion()
                 }
+            } catch (_: Throwable) {
+                sessionManager.cerrarSesion()
             } finally {
                 limpiarSesionLocal()
                 onCerrada()

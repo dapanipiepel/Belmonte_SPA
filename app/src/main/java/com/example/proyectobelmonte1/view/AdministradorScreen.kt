@@ -71,6 +71,7 @@ import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoI
 import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
+import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacionesSiCorresponde
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
@@ -111,6 +112,8 @@ fun AdministradorScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("ADMINISTRADOR") }
+
+    SolicitarPermisoNotificacionesSiCorresponde()
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)

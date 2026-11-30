@@ -70,6 +70,7 @@ import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoI
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SelectorFechaHoraRow
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
+import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacionesSiCorresponde
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
@@ -95,6 +96,8 @@ fun SolicitanteScreen(
     var mostrarDialogoNuevoPasajero by rememberSaveable { mutableStateOf(false) }
     var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    SolicitarPermisoNotificacionesSiCorresponde()
 
     var fechaSeleccionada by remember { mutableStateOf<LocalDate?>(LocalDate.now()) }
     var horaSeleccionada by remember {
