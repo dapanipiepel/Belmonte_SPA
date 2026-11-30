@@ -12,6 +12,7 @@ import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacion
 import com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearInvitacionRequest
@@ -109,7 +110,7 @@ interface ApiService {
     suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>>
 
     @GET("api/conductores")
-    suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>>
+    suspend fun obtenerConductores(): Response<List<ConductorDto>>
 
     @GET("api/roles")
     suspend fun obtenerRoles(): Response<List<RolDto>>

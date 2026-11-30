@@ -114,9 +114,7 @@ fun DetalleViajeScreen(
         TrasladoUiRules.accionesEfectivas(rolEfectivo, datos.estado, modoOfflineDetalle)
     }
 
-    val conductoresActivos = remember(viajeViewModel.conductoresActivos) {
-        FormHelpers.filtrarConductoresActivos(viajeViewModel.conductoresActivos)
-    }
+    val conductoresActivos = viajeViewModel.conductoresActivos
     val vehiculosActivos = remember(viajeViewModel.vehiculos) {
         FormHelpers.filtrarVehiculosActivos(viajeViewModel.vehiculos)
     }

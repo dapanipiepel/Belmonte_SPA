@@ -30,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
@@ -190,11 +191,10 @@ object FormHelpers {
     ): List<ModeloVehiculoDto> =
         if (marcaId == null) modelos else modelos.filter { it.marcaId == marcaId }
 
-    fun etiquetaConductor(u: UsuarioAuthDto): String {
-        val nombre = u.nombreCompleto?.trim()?.ifBlank { null }
-            ?: u.email?.trim()?.ifBlank { null }
+    fun etiquetaConductor(conductor: ConductorDto): String {
+        val nombre = conductor.nombreCompleto?.trim()?.ifBlank { null }
             ?: "Conductor"
-        return "$nombre (#${u.idUsuario})"
+        return "$nombre (#${conductor.usuarioId})"
     }
 
     fun etiquetaVehiculo(v: VehiculoResponse): String {

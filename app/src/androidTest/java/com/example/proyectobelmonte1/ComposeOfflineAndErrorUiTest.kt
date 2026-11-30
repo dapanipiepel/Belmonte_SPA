@@ -55,9 +55,9 @@ class ComposeOfflineAndErrorUiTest {
         composeRule.onNodeWithText("Sin conexión: iniciar, finalizar o cancelar requiere internet.")
             .assertIsDisplayed()
         composeRule.onNodeWithText("Iniciar Viaje").assertDoesNotExist()
-        composeRule.onNodeWithText("Cancelar").assertDoesNotExist()
+        composeRule.onNodeWithText("Cancelar Viaje").assertDoesNotExist()
         composeRule.onNodeWithText("Navegar al Recojo").assertIsDisplayed()
-        composeRule.onNodeWithText("Ver Detalle").assertIsDisplayed()
+        composeRule.onNodeWithText("Timeline y Detalle").assertIsDisplayed()
     }
 
     @Test

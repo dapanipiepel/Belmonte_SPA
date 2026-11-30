@@ -12,6 +12,7 @@ import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
@@ -25,7 +26,6 @@ import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
-import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
@@ -93,7 +93,7 @@ class ViajeViewModel(
     var modelosVehiculo by mutableStateOf<List<ModeloVehiculoDto>>(emptyList())
         private set
 
-    var conductoresActivos by mutableStateOf<List<UsuarioAuthDto>>(emptyList())
+    var conductoresActivos by mutableStateOf<List<ConductorDto>>(emptyList())
         private set
 
     var pasajerosEncontrados by mutableStateOf<List<PasajeroDto>>(emptyList())
@@ -1005,7 +1005,7 @@ class ViajeViewModel(
 
     fun descripcionConductor(conductorId: Long?): String {
         if (conductorId == null) return "Sin asignar"
-        conductoresActivos.find { it.idUsuario == conductorId }?.nombreCompleto
+        conductoresActivos.find { it.usuarioId == conductorId }?.nombreCompleto
             ?.takeIf { it.isNotBlank() }
             ?.let { return it }
         val actual = sessionManager.getCurrentSession()
@@ -1021,7 +1021,7 @@ class ViajeViewModel(
         if (actual != null && actual.idUsuario == usuarioId && actual.nombreCompleto.isNotBlank()) {
             return "${actual.nombreCompleto} (Tú)"
         }
-        conductoresActivos.find { it.idUsuario == usuarioId }?.nombreCompleto
+        conductoresActivos.find { it.usuarioId == usuarioId }?.nombreCompleto
             ?.takeIf { it.isNotBlank() }
             ?.let { return it }
         return "Usuario #$usuarioId"

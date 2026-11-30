@@ -1,5 +1,6 @@
 package com.example.proyectobelmonte1
 
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
@@ -93,7 +94,14 @@ class FormHelpersTest {
         )
         val conductores = FormHelpers.filtrarConductoresActivos(usuarios)
         assertEquals(listOf(8L), conductores.map { it.idUsuario })
-        assertEquals("Conductor Activo (#8)", FormHelpers.etiquetaConductor(conductores.first()))
+        assertEquals(
+            "Conductor Activo (#8)",
+            FormHelpers.etiquetaConductor(ConductorDto(usuarioId = 8L, nombreCompleto = "Conductor Activo"))
+        )
+        assertEquals(
+            "Conductor (#12)",
+            FormHelpers.etiquetaConductor(ConductorDto(usuarioId = 12L, nombreCompleto = "   "))
+        )
 
         val vehiculos = listOf(
             VehiculoResponse(1L, marca = "Toyota", modelo = "Corolla", patente = "ABCD12", capacidadPasajeros = 4, activo = true),

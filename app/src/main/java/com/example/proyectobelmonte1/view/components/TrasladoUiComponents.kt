@@ -64,9 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
-import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import java.time.LocalDate
 import java.time.LocalTime
@@ -583,7 +583,7 @@ fun FormularioCancelarTrasladoInline(
 @Composable
 fun FormularioAsignarConductorVehiculo(
     traslado: TrasladoResponse,
-    conductoresActivos: List<UsuarioAuthDto>,
+    conductoresActivos: List<ConductorDto>,
     vehiculosActivos: List<VehiculoResponse>,
     cargando: Boolean,
     esReasignacion: Boolean,
@@ -602,7 +602,7 @@ fun FormularioAsignarConductorVehiculo(
     LaunchedEffect(conductoresActivos, traslado.conductorId) {
         conductorSeleccionadoId = FormHelpers.resolverIdSeleccionado(
             actual = conductorSeleccionadoId,
-            idsDisponibles = conductoresActivos.map { it.idUsuario },
+            idsDisponibles = conductoresActivos.map { it.usuarioId },
             preferido = traslado.conductorId
         )
     }
@@ -629,10 +629,10 @@ fun FormularioAsignarConductorVehiculo(
         SelectorDropdown(
             label = if (esReasignacion) "Nuevo conductor activo" else "Conductor activo",
             items = conductoresActivos,
-            selectedItem = conductoresActivos.find { it.idUsuario == conductorSeleccionadoId },
+            selectedItem = conductoresActivos.find { it.usuarioId == conductorSeleccionadoId },
             itemLabel = { FormHelpers.etiquetaConductor(it) },
             onSelect = {
-                conductorSeleccionadoId = it.idUsuario
+                conductorSeleccionadoId = it.usuarioId
                 errorValidacion = ""
             },
             emptyText = "No hay conductores activos disponibles",
@@ -813,7 +813,8 @@ fun FormularioEditarRutaTraslado(
             onFechaChange = { fechaSeleccionada = it },
             onHoraChange = { horaSeleccionada = it },
             enabled = !cargando,
-            errorTexto = errorFechaHora
+            errorTexto = errorFechaHora,
+            mostrarErrorAutomatico = !fechaHoraSinCambios
         )
 
         OutlinedTextField(

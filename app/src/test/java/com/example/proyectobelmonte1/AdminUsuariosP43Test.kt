@@ -16,6 +16,7 @@ import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacion
 import com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearInvitacionRequest
@@ -437,7 +438,7 @@ class AdminUsuariosP43Test {
     )
 
     private open class StubAdminApiService : ApiService {
-        override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> = Response.success(emptyList())
+        override suspend fun obtenerConductores(): Response<List<ConductorDto>> = Response.success(emptyList())
         override suspend fun login(request: LoginRequest): Response<AuthResponse> = TODO()
         override suspend fun renovarSesion(): Response<AuthResponse> = TODO()
         override suspend fun logout(): Response<MensajeResponse> = TODO()

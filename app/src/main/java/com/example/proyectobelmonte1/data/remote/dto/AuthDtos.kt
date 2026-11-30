@@ -8,8 +8,8 @@ data class LoginRequest(
 )
 
 data class UsuarioAuthDto(
-    @SerializedName(value = "idUsuario", alternate = ["usuarioId"]) val idUsuario: Long,
-    @SerializedName("idPersona") val idPersona: Long = 0L,
+    @SerializedName("idUsuario") val idUsuario: Long,
+    @SerializedName("idPersona") val idPersona: Long,
     @SerializedName("nombreCompleto") val nombreCompleto: String? = null,
     @SerializedName("email") val email: String? = null,
     @SerializedName("rol") val rol: String? = null,
@@ -18,6 +18,11 @@ data class UsuarioAuthDto(
     val esActivo: Boolean
         get() = activo == 1
 }
+
+data class ConductorDto(
+    @SerializedName("usuarioId") val usuarioId: Long,
+    @SerializedName("nombreCompleto") val nombreCompleto: String? = null
+)
 
 data class AuthResponse(
     @SerializedName("accessToken") val accessToken: String,

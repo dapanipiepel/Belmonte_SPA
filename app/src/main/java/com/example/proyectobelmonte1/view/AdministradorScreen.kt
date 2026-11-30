@@ -46,12 +46,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
-import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.navigation.Routes
@@ -130,9 +130,7 @@ fun AdministradorScreen(
         }
     }
 
-    val conductoresActivos = remember(viajeViewModel.conductoresActivos) {
-        FormHelpers.filtrarConductoresActivos(viajeViewModel.conductoresActivos)
-    }
+    val conductoresActivos = viajeViewModel.conductoresActivos
     val vehiculosActivos = remember(viajeViewModel.vehiculos) {
         FormHelpers.filtrarVehiculosActivos(viajeViewModel.vehiculos)
     }
@@ -763,7 +761,7 @@ private fun TarjetaAsignacionAdmin(
     origenDisplay: String,
     destinoDisplay: String,
     pasajerosDisplay: String,
-    conductoresActivos: List<UsuarioAuthDto>,
+    conductoresActivos: List<ConductorDto>,
     vehiculosActivos: List<VehiculoResponse>,
     comunas: List<ComunaDto>,
     cargando: Boolean,
@@ -895,7 +893,7 @@ private fun TarjetaGestionAdmin(
     pasajerosDisplay: String,
     descripcionConductor: String,
     descripcionVehiculo: String,
-    conductoresActivos: List<UsuarioAuthDto>,
+    conductoresActivos: List<ConductorDto>,
     vehiculosActivos: List<VehiculoResponse>,
     comunas: List<ComunaDto>,
     cargando: Boolean,

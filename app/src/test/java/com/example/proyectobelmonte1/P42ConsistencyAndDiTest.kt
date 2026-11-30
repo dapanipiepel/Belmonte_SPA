@@ -21,6 +21,7 @@ import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoTrasladoReques
 import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacionRequest
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
@@ -269,7 +270,7 @@ class P42ConsistencyAndDiTest {
     )
 
     private open class StubApiService : ApiService {
-        override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> = Response.success(emptyList())
+        override suspend fun obtenerConductores(): Response<List<ConductorDto>> = Response.success(emptyList())
         override suspend fun login(request: LoginRequest): Response<AuthResponse> = TODO()
         override suspend fun renovarSesion(): Response<AuthResponse> = TODO()
         override suspend fun logout(): Response<MensajeResponse> = TODO()

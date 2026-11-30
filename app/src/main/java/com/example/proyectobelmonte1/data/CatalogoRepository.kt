@@ -6,6 +6,7 @@ import com.example.proyectobelmonte1.data.remote.api.ApiService
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroResponse
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.PaisDto
@@ -99,20 +100,25 @@ class CatalogoRepository(
         }
     }
 
-    suspend fun obtenerConductoresActivos(): Resultado<List<UsuarioAuthDto>> {
+    suspend fun obtenerConductoresActivos(): Resultado<List<ConductorDto>> {
         return try {
             val response = apiService.obtenerConductores()
-            if (response.isSuccessful && !response.body().isNullOrEmpty()) {
-                Resultado.Exito(response.body()!!)
-            } else {
-                when (val res = obtenerUsuarios()) {
-                    is Resultado.Exito -> Resultado.Exito(
-                        res.datos.filter {
-                            it.rol.equals("CONDUCTOR", ignoreCase = true) && it.esActivo
-                        }
-                    )
-                    else -> res
+            when {
+                response.isSuccessful -> Resultado.Exito(response.body() ?: emptyList())
+                response.code() == 404 -> {
+                    when (val res = obtenerUsuarios()) {
+                        is Resultado.Exito -> Resultado.Exito(
+                            res.datos
+                                .filter { it.rol.equals("CONDUCTOR", ignoreCase = true) && it.esActivo }
+                                .map { ConductorDto(usuarioId = it.idUsuario, nombreCompleto = it.nombreCompleto) }
+                        )
+                        is Resultado.ErrorRed -> res
+                        is Resultado.ErrorNegocio -> res
+                        is Resultado.OperacionPendiente -> res
+                        is Resultado.ResultadoIncierto -> res
+                    }
                 }
+                else -> Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar conductores.")
