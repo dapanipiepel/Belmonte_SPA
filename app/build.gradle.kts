@@ -20,13 +20,21 @@ android {
 
     buildTypes {
         debug {
-            val debugBaseUrl = (project.findProperty("DEBUG_BASE_URL") as String?)
-                ?: "http://10.0.2.2:8080/"
+            val rawDebugBaseUrl = ((project.findProperty("DEBUG_BASE_URL") as String?)
+                ?: "http://10.0.2.2:8080/").trim()
+            val debugBaseUrl = if (rawDebugBaseUrl.endsWith("/")) rawDebugBaseUrl else "$rawDebugBaseUrl/"
+            require(debugBaseUrl.startsWith("http://") || debugBaseUrl.startsWith("https://")) {
+                "DEBUG_BASE_URL debe comenzar con http:// o https:// (actual: '$rawDebugBaseUrl')."
+            }
             buildConfigField("String", "BASE_URL", "\"$debugBaseUrl\"")
         }
         release {
-            val releaseBaseUrl = (project.findProperty("RELEASE_BASE_URL") as String?)
-                ?: "https://api.belmonte.cl/"
+            val rawReleaseBaseUrl = ((project.findProperty("RELEASE_BASE_URL") as String?)
+                ?: "https://api.belmonte.cl/").trim()
+            val releaseBaseUrl = if (rawReleaseBaseUrl.endsWith("/")) rawReleaseBaseUrl else "$rawReleaseBaseUrl/"
+            require(releaseBaseUrl.startsWith("https://")) {
+                "RELEASE_BASE_URL debe usar HTTPS en builds release (actual: '$rawReleaseBaseUrl')."
+            }
             buildConfigField("String", "BASE_URL", "\"$releaseBaseUrl\"")
             optimization {
                 enable = true
@@ -42,6 +50,15 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// Evita carrera de escritura concurrente sobre app/schemas/.../3.json al compilar debug y release en un mismo comando.
+tasks.matching { it.name == "kspReleaseKotlin" }.configureEach {
+    mustRunAfter(tasks.matching { it.name == "kspDebugKotlin" })
 }
 
 dependencies {

@@ -1,15 +1,19 @@
 package com.example.proyectobelmonte1.navigation
 
+import android.app.Application
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.view.AdministradorScreen
 import com.example.proyectobelmonte1.view.ConductorQRScreen
 import com.example.proyectobelmonte1.view.ConductorScreen
@@ -17,22 +21,32 @@ import com.example.proyectobelmonte1.view.DetalleViajeScreen
 import com.example.proyectobelmonte1.view.LoginScreen
 import com.example.proyectobelmonte1.view.SolicitanteScreen
 import com.example.proyectobelmonte1.view.SplashScreen
+import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 @Composable
 fun AppNavigation(
-    authViewModel: AuthViewModel = viewModel(),
-    viajeViewModel: ViajeViewModel = viewModel()
+    authViewModel: AuthViewModel? = null,
+    viajeViewModel: ViajeViewModel? = null,
+    adminUsuariosViewModel: AdminUsuariosViewModel? = null
 ) {
+    val application = LocalContext.current.applicationContext as Application
+    val viewModelFactory = remember(application) {
+        AppContainerProvider.get(application).viewModelFactory(application)
+    }
+    val resolvedAuthViewModel = authViewModel ?: viewModel(factory = viewModelFactory)
+    val resolvedViajeViewModel = viajeViewModel ?: viewModel(factory = viewModelFactory)
+    val resolvedAdminUsuariosViewModel = adminUsuariosViewModel ?: viewModel(factory = viewModelFactory)
     val navController = rememberNavController()
-    val userRole by authViewModel.userRole.collectAsState()
+    val userRole by resolvedAuthViewModel.userRole.collectAsState()
 
-    // Ante cualquier 401 en rutas protegidas, limpiar estado/caché y volver a Login.
-    LaunchedEffect(authViewModel) {
-        authViewModel.sessionInvalidatedEvents.collect {
-            viajeViewModel.limpiarEstado()
-            authViewModel.limpiarSesionLocal()
+    // Ante cualquier 401 en rutas protegidas, limpiar estado/caché (incluida PII admin) y volver a Login.
+    LaunchedEffect(resolvedAuthViewModel) {
+        resolvedAuthViewModel.sessionInvalidatedEvents.collect {
+            resolvedViajeViewModel.limpiarEstado()
+            resolvedAdminUsuariosViewModel.limpiarEstado()
+            resolvedAuthViewModel.limpiarSesionLocal()
             navController.navigate(Routes.LOGIN) {
                 popUpTo(0) { inclusive = true }
                 launchSingleTop = true
@@ -47,38 +61,39 @@ fun AppNavigation(
         composable(route = Routes.SPLASH) {
             SplashScreen(
                 navController = navController,
-                authViewModel = authViewModel
+                authViewModel = resolvedAuthViewModel
             )
         }
 
         composable(route = Routes.LOGIN) {
             LoginScreen(
                 navController = navController,
-                authViewModel = authViewModel
+                authViewModel = resolvedAuthViewModel
             )
         }
 
         composable(route = Routes.ADMINISTRADOR) {
             AdministradorScreen(
-                viajeViewModel = viajeViewModel,
+                viajeViewModel = resolvedViajeViewModel,
                 navController = navController,
-                authViewModel = authViewModel
+                authViewModel = resolvedAuthViewModel,
+                adminUsuariosViewModel = resolvedAdminUsuariosViewModel
             )
         }
 
         composable(route = Routes.SOLICITANTE) {
             SolicitanteScreen(
-                viajeViewModel = viajeViewModel,
+                viajeViewModel = resolvedViajeViewModel,
                 navController = navController,
-                authViewModel = authViewModel
+                authViewModel = resolvedAuthViewModel
             )
         }
 
         composable(route = Routes.CONDUCTOR) {
             ConductorScreen(
-                viajeViewModel = viajeViewModel,
+                viajeViewModel = resolvedViajeViewModel,
                 navController = navController,
-                authViewModel = authViewModel,
+                authViewModel = resolvedAuthViewModel,
                 onAbrirDetalle = { viajeId ->
                     navController.navigate("${Routes.DETALLE_VIAJE}/$viajeId")
                 }
@@ -96,7 +111,7 @@ fun AppNavigation(
             val viajeId = backStackEntry.arguments?.getLong("viajeId") ?: -1L
             DetalleViajeScreen(
                 viajeId = viajeId,
-                viajeViewModel = viajeViewModel,
+                viajeViewModel = resolvedViajeViewModel,
                 navController = navController,
                 userRole = userRole,
                 onVolver = { navController.popBackStack() }
@@ -116,7 +131,7 @@ fun AppNavigation(
                 viajeId = viajeId,
                 navController = navController,
                 onVolver = { navController.popBackStack() },
-                authViewModel = authViewModel
+                authViewModel = resolvedAuthViewModel
             )
         }
     }

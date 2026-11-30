@@ -12,7 +12,7 @@ import com.example.proyectobelmonte1.model.Viaje
 @Database(
     entities = [Viaje::class],
     version = 3,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(EstadoViajeConverter::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -110,7 +110,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "belmonte_database"
                 )
                     .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration(true)
+                    .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
 
                 INSTANCE = instancia

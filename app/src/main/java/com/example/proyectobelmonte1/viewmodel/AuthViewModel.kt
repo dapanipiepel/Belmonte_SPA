@@ -8,24 +8,36 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.Resultado
-import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.remote.dto.ResumenSesionDto
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.data.session.UserSession
+import com.example.proyectobelmonte1.di.AppContainer
+import com.example.proyectobelmonte1.di.AppContainerProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
-class AuthViewModel(application: Application) : AndroidViewModel(application) {
+class AuthViewModel(
+    application: Application,
+    private val sessionManager: SessionManager,
+    private val authRepository: AuthRepository?
+) : AndroidViewModel(application) {
 
-    private val sessionManager = SessionManager.getInstance(application)
-    private val authRepository: AuthRepository? = try {
-        AuthRepository(RetrofitClient.apiService, sessionManager)
-    } catch (_: Exception) {
-        null
-    }
+    constructor(application: Application) : this(
+        application = application,
+        container = AppContainerProvider.get(application)
+    )
+
+    internal constructor(
+        application: Application,
+        container: AppContainer
+    ) : this(
+        application = application,
+        sessionManager = container.sessionManager,
+        authRepository = container.authRepository
+    )
 
     val sessionState: StateFlow<UserSession?> = sessionManager.sessionState
     val sessionInvalidatedEvents: SharedFlow<Unit> = sessionManager.sessionInvalidatedEvents

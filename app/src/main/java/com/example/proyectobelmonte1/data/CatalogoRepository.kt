@@ -150,7 +150,7 @@ class CatalogoRepository(
                     keyStore.clear(intentKey)
                     Resultado.Exito(response.body()!!)
                 }
-                response.code() == 503 -> consultarOperacionPasajero(clave, intentKey)
+                response.code() in setOf(502, 503, 504) -> consultarOperacionPasajero(clave, intentKey)
                 else -> {
                     keyStore.clear(intentKey)
                     Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))

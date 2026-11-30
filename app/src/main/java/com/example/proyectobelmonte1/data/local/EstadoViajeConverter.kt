@@ -11,7 +11,12 @@ class EstadoViajeConverter {
     }
 
     @TypeConverter
-    fun toEstadoViaje(valor: String): EstadoViaje {
-        return EstadoViaje.valueOf(valor)
+    fun toEstadoViaje(valor: String?): EstadoViaje {
+        val normalizado = valor?.trim()?.uppercase().orEmpty()
+        if (normalizado.isEmpty()) {
+            return EstadoViaje.PENDIENTE
+        }
+        return runCatching { EstadoViaje.valueOf(normalizado) }
+            .getOrDefault(EstadoViaje.PENDIENTE)
     }
 }

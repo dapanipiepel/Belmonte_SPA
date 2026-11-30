@@ -1,12 +1,32 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# Reglas R8 específicas del proyecto Belmonte SPA.
+# AGP combina automáticamente los archivos de app/src/main/keepRules al ejecutar R8 en release.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Conservar metadatos de genéricos y anotaciones requeridos por Retrofit y Gson (@SerializedName)
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+
+# Conservar la interfaz Retrofit ApiService y sus métodos/firmas genéricas
+-keep,allowobfuscation,allowshrinking interface com.example.proyectobelmonte1.data.remote.api.ApiService {
+    <methods>;
+}
+
+# Conservar DTOs serializados/deserializados con Gson (@SerializedName)
+-keep class com.example.proyectobelmonte1.data.remote.dto.** {
+    <fields>;
+    <init>(...);
+}
+
+# Conservar modelo de sesión persistido en JSON cifrado con Gson
+-keep class com.example.proyectobelmonte1.data.session.UserSession {
+    <fields>;
+    <init>(...);
+}
+
+# Conservar valores de enums persistidos en Room o serializados por nombre
+-keepclassmembers enum com.example.proyectobelmonte1.model.EstadoViaje {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+-keepclassmembers enum com.example.proyectobelmonte1.model.RolUsuario {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}

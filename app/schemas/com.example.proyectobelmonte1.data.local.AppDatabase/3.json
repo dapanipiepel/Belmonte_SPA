@@ -1,0 +1,120 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 3,
+    "identityHash": "e12d53769f207227427b1a6663f42c00",
+    "entities": [
+      {
+        "tableName": "viajes",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `ownerUserId` INTEGER NOT NULL, `pasajero` TEXT NOT NULL, `fecha` TEXT NOT NULL, `hora` TEXT NOT NULL, `origen` TEXT NOT NULL, `latitudOrigen` REAL, `longitudOrigen` REAL, `destino` TEXT NOT NULL, `latitudDestino` REAL, `longitudDestino` REAL, `numeroVuelo` TEXT, `estado` TEXT NOT NULL, `conductor` TEXT, `cantidadPasajeros` INTEGER NOT NULL, `conductorId` INTEGER, `vehiculoId` INTEGER, PRIMARY KEY(`ownerUserId`, `id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownerUserId",
+            "columnName": "ownerUserId",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pasajero",
+            "columnName": "pasajero",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fecha",
+            "columnName": "fecha",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hora",
+            "columnName": "hora",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "origen",
+            "columnName": "origen",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitudOrigen",
+            "columnName": "latitudOrigen",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitudOrigen",
+            "columnName": "longitudOrigen",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "destino",
+            "columnName": "destino",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitudDestino",
+            "columnName": "latitudDestino",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitudDestino",
+            "columnName": "longitudDestino",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "numeroVuelo",
+            "columnName": "numeroVuelo",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "estado",
+            "columnName": "estado",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conductor",
+            "columnName": "conductor",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cantidadPasajeros",
+            "columnName": "cantidadPasajeros",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "conductorId",
+            "columnName": "conductorId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "vehiculoId",
+            "columnName": "vehiculoId",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ownerUserId",
+            "id"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'e12d53769f207227427b1a6663f42c00')"
+    ]
+  }
+}

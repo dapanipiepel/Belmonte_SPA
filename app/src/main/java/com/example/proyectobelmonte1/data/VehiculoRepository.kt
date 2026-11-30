@@ -66,7 +66,7 @@ class VehiculoRepository(
                     keyStore.clear(intentKey)
                     Resultado.Exito(response.body()!!)
                 }
-                response.code() == 503 -> consultarOperacionEstadoVehiculo(clave, intentKey)
+                response.code() in setOf(502, 503, 504) -> consultarOperacionEstadoVehiculo(clave, intentKey)
                 else -> {
                     keyStore.clear(intentKey)
                     Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))

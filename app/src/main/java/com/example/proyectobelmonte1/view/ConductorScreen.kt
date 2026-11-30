@@ -356,7 +356,7 @@ fun ConductorScreen(
 }
 
 @Composable
-private fun TarjetaViajeConductor(
+internal fun TarjetaViajeConductor(
     trasladoId: Long,
     pasajero: String,
     origen: String,

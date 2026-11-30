@@ -11,8 +11,6 @@ import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
-import com.example.proyectobelmonte1.data.local.AppDatabase
-import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
@@ -31,17 +29,36 @@ import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
+import com.example.proyectobelmonte1.di.AppContainer
+import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import kotlinx.coroutines.launch
 
-class ViajeViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val sessionManager = SessionManager.getInstance(application)
-    private val viajeRepository: ViajeRepository
-    private val vehiculoRepository: VehiculoRepository?
+class ViajeViewModel(
+    application: Application,
+    private val sessionManager: SessionManager,
+    private val viajeRepository: ViajeRepository,
+    private val vehiculoRepository: VehiculoRepository?,
     private val catalogoRepository: CatalogoRepository?
+) : AndroidViewModel(application) {
+
+    constructor(application: Application) : this(
+        application = application,
+        container = AppContainerProvider.get(application)
+    )
+
+    internal constructor(
+        application: Application,
+        container: AppContainer
+    ) : this(
+        application = application,
+        sessionManager = container.sessionManager,
+        viajeRepository = container.viajeRepository,
+        vehiculoRepository = container.vehiculoRepository,
+        catalogoRepository = container.catalogoRepository
+    )
 
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
         private set
@@ -106,22 +123,6 @@ class ViajeViewModel(application: Application) : AndroidViewModel(application) {
 
     var mensajeEventId by mutableLongStateOf(0L)
         private set
-
-    init {
-        val viajeDao = AppDatabase.getDatabase(application).viajeDao()
-        val apiService = try {
-            RetrofitClient.apiService
-        } catch (_: Exception) {
-            null
-        }
-        viajeRepository = ViajeRepository(
-            viajeDao = viajeDao,
-            apiService = apiService,
-            ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
-        )
-        vehiculoRepository = apiService?.let { VehiculoRepository(it) }
-        catalogoRepository = apiService?.let { CatalogoRepository(it) }
-    }
 
     private fun publicarMensaje(texto: String) {
         mensaje = texto

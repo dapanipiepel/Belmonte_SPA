@@ -1,6 +1,8 @@
 package com.example.proyectobelmonte1.view
 
+import android.app.Application
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,6 +19,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -49,7 +53,11 @@ import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.admin.AdminEmpresasSection
+import com.example.proyectobelmonte1.view.admin.AdminPersonasInvitacionesSection
+import com.example.proyectobelmonte1.view.admin.AdminUsuariosSection
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
@@ -64,6 +72,7 @@ import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslad
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 import java.time.LocalDate
@@ -75,12 +84,27 @@ private enum class ModoAccionAdmin {
     CANCELAR
 }
 
+private enum class SeccionAdmin(val etiqueta: String) {
+    TRASLADOS_FLOTA("Traslados y Flota"),
+    USUARIOS("Usuarios"),
+    PERSONAS_INVITACIONES("Personas e Invitaciones"),
+    EMPRESAS("Empresas")
+}
+
 @Composable
 fun AdministradorScreen(
     navController: NavController,
     viajeViewModel: ViajeViewModel = viewModel(),
-    authViewModel: AuthViewModel = viewModel()
+    authViewModel: AuthViewModel = viewModel(),
+    adminUsuariosViewModel: AdminUsuariosViewModel? = null
 ) {
+    val application = LocalContext.current.applicationContext as Application
+    val adminFactory = remember(application) {
+        AppContainerProvider.get(application).viewModelFactory(application)
+    }
+    val resolvedAdminVm = adminUsuariosViewModel ?: viewModel(factory = adminFactory)
+
+    var seccionActiva by rememberSaveable { mutableStateOf(SeccionAdmin.TRASLADOS_FLOTA) }
     var mostrarDialogoNuevoVehiculo by rememberSaveable { mutableStateOf(false) }
     var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
     var filtroEstado by rememberSaveable { mutableStateOf(FiltroEstadoTraslado.TODOS) }
@@ -97,6 +121,12 @@ fun AdministradorScreen(
     LaunchedEffect(viajeViewModel.mensajeEventId) {
         if (viajeViewModel.mensajeEventId > 0L && viajeViewModel.mensaje.isNotBlank()) {
             snackbarHostState.showSnackbar(viajeViewModel.mensaje)
+        }
+    }
+
+    LaunchedEffect(resolvedAdminVm.mensajeEventId) {
+        if (resolvedAdminVm.mensajeEventId > 0L && resolvedAdminVm.mensaje.isNotBlank()) {
+            snackbarHostState.showSnackbar(resolvedAdminVm.mensaje)
         }
     }
 
@@ -185,20 +215,32 @@ fun AdministradorScreen(
                 )
                 TextButton(
                     onClick = {
-                        viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
-                        if (viajeViewModel.comunas.isEmpty()) {
-                            viajeViewModel.cargarComunas()
-                        }
-                        if (viajeViewModel.tiposVehiculo.isEmpty() ||
-                            viajeViewModel.marcasVehiculo.isEmpty() ||
-                            viajeViewModel.modelosVehiculo.isEmpty()
-                        ) {
-                            viajeViewModel.cargarCatalogosVehiculos()
+                        when (seccionActiva) {
+                            SeccionAdmin.TRASLADOS_FLOTA -> {
+                                viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                                if (viajeViewModel.comunas.isEmpty()) {
+                                    viajeViewModel.cargarComunas()
+                                }
+                                if (viajeViewModel.tiposVehiculo.isEmpty() ||
+                                    viajeViewModel.marcasVehiculo.isEmpty() ||
+                                    viajeViewModel.modelosVehiculo.isEmpty()
+                                ) {
+                                    viajeViewModel.cargarCatalogosVehiculos()
+                                }
+                            }
+                            SeccionAdmin.USUARIOS -> resolvedAdminVm.cargarUsuariosYRoles()
+                            SeccionAdmin.PERSONAS_INVITACIONES -> {
+                                resolvedAdminVm.cargarPersonas(pagina = resolvedAdminVm.personasPagina)
+                                resolvedAdminVm.cargarInvitaciones()
+                            }
+                            SeccionAdmin.EMPRESAS -> {
+                                resolvedAdminVm.cargarEmpresas(pagina = resolvedAdminVm.empresasPagina)
+                            }
                         }
                     },
-                    enabled = !viajeViewModel.cargando
+                    enabled = !viajeViewModel.cargando && !resolvedAdminVm.cargando
                 ) {
-                    Text(if (viajeViewModel.cargando) "Actualizando..." else "Actualizar")
+                    Text(if (viajeViewModel.cargando || resolvedAdminVm.cargando) "Actualizando..." else "Actualizar")
                 }
             }
 
@@ -216,6 +258,7 @@ fun AdministradorScreen(
                 Button(
                     onClick = {
                         viajeViewModel.limpiarEstado()
+                        resolvedAdminVm.limpiarEstado()
                         authViewModel.cerrarSesion {
                             navController.navigate(Routes.LOGIN) {
                                 popUpTo(0) { inclusive = true }
@@ -229,22 +272,61 @@ fun AdministradorScreen(
                 }
             }
 
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SeccionAdmin.entries.forEach { seccion ->
+                    FilterChip(
+                        selected = seccionActiva == seccion,
+                        onClick = { seccionActiva = seccion },
+                        label = { Text(seccion.etiqueta) }
+                    )
+                }
+            }
+
+            val modoOfflineGlobal = viajeViewModel.usandoCacheOffline || usandoOffline || resolvedAdminVm.modoOffline
+            LaunchedEffect(viajeViewModel.usandoCacheOffline, usandoOffline) {
+                resolvedAdminVm.sincronizarModoOffline(viajeViewModel.usandoCacheOffline || usandoOffline)
+            }
+
             BannerCacheOffline(
-                visible = viajeViewModel.usandoCacheOffline || usandoOffline,
-                cargando = viajeViewModel.cargando,
+                visible = modoOfflineGlobal,
+                cargando = viajeViewModel.cargando || resolvedAdminVm.cargando,
                 onReintentar = {
                     viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
+                    when (seccionActiva) {
+                        SeccionAdmin.USUARIOS -> resolvedAdminVm.cargarUsuariosYRoles()
+                        SeccionAdmin.PERSONAS_INVITACIONES -> {
+                            resolvedAdminVm.cargarPersonas(pagina = resolvedAdminVm.personasPagina)
+                            resolvedAdminVm.cargarInvitaciones()
+                        }
+                        SeccionAdmin.EMPRESAS -> {
+                            resolvedAdminVm.cargarEmpresas(pagina = resolvedAdminVm.empresasPagina)
+                        }
+                        SeccionAdmin.TRASLADOS_FLOTA -> Unit
+                    }
                 }
             )
 
-            if (viajeViewModel.mensaje.isNotBlank()) {
-                val esError = viajeViewModel.mensaje.startsWith("Error", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("ORA-", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("Sin conexión", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("requiere conexión", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("conflicto", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("no existe", ignoreCase = true) ||
-                    viajeViewModel.mensaje.contains("no tienes permisos", ignoreCase = true)
+            val mensajeVisible = if (seccionActiva == SeccionAdmin.TRASLADOS_FLOTA) {
+                viajeViewModel.mensaje
+            } else {
+                resolvedAdminVm.mensaje
+            }
+            if (mensajeVisible.isNotBlank()) {
+                val esError = mensajeVisible.startsWith("Error", ignoreCase = true) ||
+                    mensajeVisible.contains("ORA-", ignoreCase = true) ||
+                    mensajeVisible.contains("Sin conexión", ignoreCase = true) ||
+                    mensajeVisible.contains("Modo offline", ignoreCase = true) ||
+                    mensajeVisible.contains("Acción protegida", ignoreCase = true) ||
+                    mensajeVisible.contains("requiere conexión", ignoreCase = true) ||
+                    mensajeVisible.contains("conflicto", ignoreCase = true) ||
+                    mensajeVisible.contains("no existe", ignoreCase = true) ||
+                    mensajeVisible.contains("no tienes permisos", ignoreCase = true) ||
+                    mensajeVisible.contains("deshabilitada", ignoreCase = true)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -263,7 +345,7 @@ fun AdministradorScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = viajeViewModel.mensaje,
+                            text = mensajeVisible,
                             color = if (esError) {
                                 MaterialTheme.colorScheme.onErrorContainer
                             } else {
@@ -272,13 +354,38 @@ fun AdministradorScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { viajeViewModel.limpiarMensaje() }) {
+                        TextButton(
+                            onClick = {
+                                if (seccionActiva == SeccionAdmin.TRASLADOS_FLOTA) {
+                                    viajeViewModel.limpiarMensaje()
+                                } else {
+                                    resolvedAdminVm.limpiarMensaje()
+                                }
+                            }
+                        ) {
                             Text("Cerrar")
                         }
                     }
                 }
             }
 
+            if (seccionActiva != SeccionAdmin.TRASLADOS_FLOTA) {
+                when (seccionActiva) {
+                    SeccionAdmin.USUARIOS -> AdminUsuariosSection(
+                        viewModel = resolvedAdminVm,
+                        modoOffline = modoOfflineGlobal
+                    )
+                    SeccionAdmin.PERSONAS_INVITACIONES -> AdminPersonasInvitacionesSection(
+                        viewModel = resolvedAdminVm,
+                        modoOffline = modoOfflineGlobal
+                    )
+                    SeccionAdmin.EMPRESAS -> AdminEmpresasSection(
+                        viewModel = resolvedAdminVm,
+                        modoOffline = modoOfflineGlobal
+                    )
+                    SeccionAdmin.TRASLADOS_FLOTA -> Unit
+                }
+            } else {
             // --- GESTIÓN DE VEHÍCULOS DE LA FLOTA (activos e inactivos) ---
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -606,6 +713,7 @@ fun AdministradorScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -616,6 +724,7 @@ fun AdministradorScreen(
             onSesionActualRevocada = {
                 mostrarSesiones = false
                 viajeViewModel.limpiarEstado()
+                resolvedAdminVm.limpiarEstado()
                 navController.navigate(Routes.LOGIN) {
                     popUpTo(0) { inclusive = true }
                     launchSingleTop = true

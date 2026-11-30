@@ -5,16 +5,27 @@ import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroResponse
+import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoEmpresaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarPasswordRecuperacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
+import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaRequest
+import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaResponse
+import com.example.proyectobelmonte1.data.remote.dto.CrearInvitacionRequest
+import com.example.proyectobelmonte1.data.remote.dto.CrearInvitacionResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
+import com.example.proyectobelmonte1.data.remote.dto.CrearPersonaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.CrearUsuarioDirectoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaDetalleDto
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
+import com.example.proyectobelmonte1.data.remote.dto.InvitacionDto
 import com.example.proyectobelmonte1.data.remote.dto.LoginRequest
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
@@ -22,9 +33,16 @@ import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
 import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
+import com.example.proyectobelmonte1.data.remote.dto.PersonaDetalleDto
+import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionResponse
+import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionesPersonaResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionResponse
+import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionUsuarioAdminResponse
+import com.example.proyectobelmonte1.data.remote.dto.RevocarSesionesUsuarioResponse
+import com.example.proyectobelmonte1.data.remote.dto.RolDto
 import com.example.proyectobelmonte1.data.remote.dto.SesionesResponse
+import com.example.proyectobelmonte1.data.remote.dto.SesionesUsuarioAdminResponse
 import com.example.proyectobelmonte1.data.remote.dto.SolicitarRecuperacionRequest
 import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
@@ -32,6 +50,7 @@ import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.google.gson.JsonElement
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -89,6 +108,101 @@ interface ApiService {
     @GET("api/usuarios")
     suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>>
 
+    @GET("api/roles")
+    suspend fun obtenerRoles(): Response<List<RolDto>>
+
+    @POST("api/usuarios")
+    suspend fun crearUsuarioDirecto(
+        @Body request: CrearUsuarioDirectoRequest
+    ): Response<UsuarioAuthDto>
+
+    @PATCH("api/usuarios/{id}/estado")
+    suspend fun cambiarEstadoUsuario(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: CambiarEstadoRequest
+    ): Response<UsuarioAuthDto>
+
+    @PATCH("api/usuarios/{id}/rol")
+    suspend fun cambiarRolUsuario(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: CambiarRolUsuarioRequest
+    ): Response<UsuarioAuthDto>
+
+    @GET("api/usuarios/operaciones/cambio")
+    suspend fun consultarOperacionCambioUsuario(
+        @Query("clave") clave: String
+    ): Response<OperacionEstadoResponse>
+
+    @GET("api/usuarios/{id}/sesiones")
+    suspend fun obtenerSesionesUsuarioAdmin(
+        @Path("id") id: Long
+    ): Response<SesionesUsuarioAdminResponse>
+
+    @DELETE("api/usuarios/{id}/sesiones/{sesionId}")
+    suspend fun revocarSesionUsuarioAdmin(
+        @Path("id") id: Long,
+        @Path("sesionId") sesionId: String
+    ): Response<RevocarSesionUsuarioAdminResponse>
+
+    @POST("api/usuarios/{id}/revocar-sesiones")
+    suspend fun revocarTodasSesionesUsuarioAdmin(
+        @Path("id") id: Long
+    ): Response<RevocarSesionesUsuarioResponse>
+
+    @POST("api/usuarios/correo-prueba")
+    suspend fun enviarCorreoPrueba(
+        @Body request: CorreoPruebaRequest
+    ): Response<CorreoPruebaResponse>
+
+    // --- PERSONAS E INVITACIONES ADMIN (usuarios-service) ---
+
+    @GET("api/personas")
+    suspend fun obtenerPersonas(
+        @Query("q") q: String? = null,
+        @Query("nombre") nombre: String? = null,
+        @Query("email") email: String? = null,
+        @Query("documento") documento: String? = null,
+        @Query("paisDocumentoId") paisDocumentoId: Long? = null,
+        @Query("tipoDocumentoId") tipoDocumentoId: Long? = null,
+        @Query("conUsuario") conUsuario: Boolean? = null,
+        @Query("pagina") pagina: Int? = null,
+        @Query("tamano") tamano: Int? = null
+    ): Response<JsonElement>
+
+    @GET("api/personas/{id}")
+    suspend fun obtenerPersonaPorId(
+        @Path("id") id: Long
+    ): Response<PersonaDetalleDto>
+
+    @POST("api/personas")
+    suspend fun crearPersona(
+        @Body request: CrearPersonaRequest
+    ): Response<PersonaDetalleDto>
+
+    @GET("api/invitaciones")
+    suspend fun obtenerInvitaciones(
+        @Query("personaId") personaId: Long? = null
+    ): Response<List<InvitacionDto>>
+
+    @POST("api/invitaciones")
+    suspend fun crearInvitacion(
+        @Body request: CrearInvitacionRequest
+    ): Response<CrearInvitacionResponse>
+
+    @POST("api/invitaciones/{id}/revocar")
+    suspend fun revocarInvitacion(
+        @Path("id") id: Long
+    ): Response<RevocarInvitacionResponse>
+
+    @POST("api/invitaciones/personas/{personaId}/revocar")
+    suspend fun revocarInvitacionesPersona(
+        @Path("personaId") personaId: Long
+    ): Response<RevocarInvitacionesPersonaResponse>
+
+    // --- CATÁLOGOS Y EMPRESAS (usuarios-service) ---
+
     @GET("api/comunas")
     suspend fun obtenerComunas(): Response<List<ComunaDto>>
 
@@ -103,6 +217,46 @@ interface ApiService {
         @Query("q") q: String? = null,
         @Query("soloActivas") soloActivas: Boolean? = null
     ): Response<List<EmpresaResumenDto>>
+
+    @GET("api/empresas")
+    suspend fun obtenerEmpresasAdmin(
+        @Query("q") q: String? = null,
+        @Query("rut") rut: String? = null,
+        @Query("razonSocial") razonSocial: String? = null,
+        @Query("soloActivas") soloActivas: Boolean? = null,
+        @Query("pagina") pagina: Int? = null,
+        @Query("tamano") tamano: Int? = null
+    ): Response<JsonElement>
+
+    @GET("api/empresas/{id}")
+    suspend fun obtenerEmpresaPorId(
+        @Path("id") id: Long
+    ): Response<EmpresaDetalleDto>
+
+    @POST("api/empresas")
+    suspend fun crearEmpresa(
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: EmpresaRequest
+    ): Response<EmpresaDetalleDto>
+
+    @PUT("api/empresas/{id}")
+    suspend fun actualizarEmpresa(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: EmpresaRequest
+    ): Response<EmpresaDetalleDto>
+
+    @PATCH("api/empresas/{id}/estado")
+    suspend fun cambiarEstadoEmpresa(
+        @Path("id") id: Long,
+        @Header("Idempotency-Key") idempotencyKey: String,
+        @Body request: CambiarEstadoEmpresaRequest
+    ): Response<EmpresaDetalleDto>
+
+    @GET("api/empresas/operaciones")
+    suspend fun consultarOperacionEmpresa(
+        @Query("clave") clave: String
+    ): Response<OperacionEstadoResponse>
 
     @POST("api/pasajeros")
     suspend fun crearPasajero(

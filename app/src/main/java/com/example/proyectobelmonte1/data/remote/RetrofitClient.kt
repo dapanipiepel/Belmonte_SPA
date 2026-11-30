@@ -59,10 +59,11 @@ object RetrofitClient {
 
     fun createOkHttpClient(
         provider: TokenProvider,
-        onUnauthorized: () -> Unit = {}
+        onUnauthorized: () -> Unit = {},
+        isDebug: Boolean = BuildConfig.DEBUG
     ): OkHttpClient {
         val loggingInterceptor = HttpLoggingInterceptor().apply {
-            level = if (BuildConfig.DEBUG) {
+            level = if (isDebug) {
                 HttpLoggingInterceptor.Level.HEADERS
             } else {
                 HttpLoggingInterceptor.Level.NONE
