@@ -8,13 +8,17 @@ import com.example.proyectobelmonte1.data.AdminUsuariosRepository
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.VehiculoRepository
+import com.example.proyectobelmonte1.data.ViajeQrRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
 import com.example.proyectobelmonte1.data.local.AppDatabase
+import com.example.proyectobelmonte1.data.qr.QrJwksCacheStore
+import com.example.proyectobelmonte1.data.qr.SecureQrJwksCacheStore
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.remote.api.ApiService
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
+import com.example.proyectobelmonte1.viewmodel.QRViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 /**
@@ -28,6 +32,8 @@ interface AppContainer {
     val catalogoRepository: CatalogoRepository?
     val authRepository: AuthRepository?
     val adminUsuariosRepository: AdminUsuariosRepository?
+    val viajeQrRepository: ViajeQrRepository?
+        get() = null
 
     fun viewModelFactory(application: Application): ViewModelProvider.Factory =
         BelmonteViewModelFactory(application = application, container = this)
@@ -53,11 +59,22 @@ class DefaultAppContainer(
     private val apiService: ApiService?
         get() = apiServiceProvider()
 
+    private val qrJwksCacheStore: QrJwksCacheStore by lazy {
+        SecureQrJwksCacheStore(appContext)
+    }
+
     override val viajeRepository: ViajeRepository by lazy {
         ViajeRepository(
             viajeDao = database.viajeDao(),
             apiService = apiService,
             ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
+        )
+    }
+
+    override val viajeQrRepository: ViajeQrRepository by lazy {
+        ViajeQrRepository(
+            apiService = apiService,
+            jwksCacheStore = qrJwksCacheStore
         )
     }
 
@@ -94,6 +111,9 @@ class BelmonteViewModelFactory(
             }
             modelClass.isAssignableFrom(AdminUsuariosViewModel::class.java) -> {
                 AdminUsuariosViewModel(container = container) as T
+            }
+            modelClass.isAssignableFrom(QRViewModel::class.java) -> {
+                QRViewModel(application = application, container = container) as T
             }
             else -> throw IllegalArgumentException(
                 "ViewModel no registrado en BelmonteViewModelFactory: ${modelClass.name}"

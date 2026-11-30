@@ -496,5 +496,8 @@ class AdminUsuariosP43Test {
         override suspend fun cambiarEstadoTraslado(id: Long, idempotencyKey: String, request: CambiarEstadoTrasladoRequest): Response<TrasladoResponse> = TODO()
         override suspend fun cancelarTraslado(id: Long, idempotencyKey: String, request: CancelarTrasladoRequest): Response<TrasladoResponse> = TODO()
         override suspend fun consultarOperacionTraslado(tipo: String, clave: String): Response<OperacionEstadoResponse> = TODO()
+        override suspend fun obtenerClavesQr(): Response<com.example.proyectobelmonte1.data.remote.dto.QrJwksResponse> = TODO()
+        override suspend fun emitirQrTraslado(id: Long): Response<com.example.proyectobelmonte1.data.remote.dto.EmitirQrResponse> = TODO()
+        override suspend fun verificarQrTraslado(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.VerificarQrRequest): Response<com.example.proyectobelmonte1.data.remote.dto.VerificarQrResponse> = TODO()
     }
 }

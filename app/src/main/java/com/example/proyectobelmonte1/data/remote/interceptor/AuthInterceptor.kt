@@ -22,7 +22,8 @@ class AuthInterceptor(
             "/api/auth/login",
             "/api/auth/activar",
             "/api/auth/recuperacion",
-            "/api/auth/recuperacion/cambiar"
+            "/api/auth/recuperacion/cambiar",
+            "/api/traslados/qr/keys"
         )
 
         internal fun isPublicPath(path: String): Boolean {

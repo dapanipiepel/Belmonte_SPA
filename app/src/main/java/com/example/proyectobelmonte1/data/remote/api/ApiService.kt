@@ -22,6 +22,7 @@ import com.example.proyectobelmonte1.data.remote.dto.CrearPersonaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearUsuarioDirectoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EmitirQrResponse
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaDetalleDto
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
@@ -35,6 +36,7 @@ import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
 import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.PersonaDetalleDto
+import com.example.proyectobelmonte1.data.remote.dto.QrJwksResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarInvitacionesPersonaResponse
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
@@ -51,12 +53,15 @@ import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.remote.dto.VerificarQrRequest
+import com.example.proyectobelmonte1.data.remote.dto.VerificarQrResponse
 import com.google.gson.JsonElement
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.Header
+import retrofit2.http.Headers
 import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
@@ -373,4 +378,22 @@ interface ApiService {
         @Path("tipo") tipo: String,
         @Query("clave") clave: String
     ): Response<OperacionEstadoResponse>
+
+    // --- QR FIRMADO Y VERIFICABLE ES256 (viajes-service) ---
+
+    @GET("api/traslados/qr/keys")
+    suspend fun obtenerClavesQr(): Response<QrJwksResponse>
+
+    @Headers("Cache-Control: no-store")
+    @POST("api/traslados/{id}/qr")
+    suspend fun emitirQrTraslado(
+        @Path("id") id: Long
+    ): Response<EmitirQrResponse>
+
+    @Headers("Cache-Control: no-store")
+    @POST("api/traslados/{id}/qr/verificar")
+    suspend fun verificarQrTraslado(
+        @Path("id") id: Long,
+        @Body request: VerificarQrRequest
+    ): Response<VerificarQrResponse>
 }
