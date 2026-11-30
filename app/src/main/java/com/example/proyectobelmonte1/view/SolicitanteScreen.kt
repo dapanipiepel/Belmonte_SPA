@@ -441,6 +441,8 @@ fun SolicitanteScreen(
                             null
                         }
 
+                        val errorFechaHora = FormHelpers.validarFechaHoraFutura(fechaSel, horaSel)
+
                         when {
                             ids.isEmpty() -> mensajeLocal = "Selecciona o crea al menos un pasajero."
                             cOrigen == null || cDestino == null ->
@@ -449,6 +451,8 @@ fun SolicitanteScreen(
                                 mensajeLocal = "Completa las direcciones de origen y destino."
                             fechaSel == null || horaSel == null ->
                                 mensajeLocal = "Selecciona fecha y hora del traslado."
+                            errorFechaHora != null ->
+                                mensajeLocal = errorFechaHora
                             fechasIso == null ->
                                 mensajeLocal = "La duración estimada debe ser mayor a 0 minutos."
                             else -> {

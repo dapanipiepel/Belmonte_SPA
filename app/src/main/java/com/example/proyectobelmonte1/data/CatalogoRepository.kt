@@ -100,13 +100,24 @@ class CatalogoRepository(
     }
 
     suspend fun obtenerConductoresActivos(): Resultado<List<UsuarioAuthDto>> {
-        return when (val res = obtenerUsuarios()) {
-            is Resultado.Exito -> Resultado.Exito(
-                res.datos.filter {
-                    it.rol.equals("CONDUCTOR", ignoreCase = true) && it.esActivo
+        return try {
+            val response = apiService.obtenerConductores()
+            if (response.isSuccessful && !response.body().isNullOrEmpty()) {
+                Resultado.Exito(response.body()!!)
+            } else {
+                when (val res = obtenerUsuarios()) {
+                    is Resultado.Exito -> Resultado.Exito(
+                        res.datos.filter {
+                            it.rol.equals("CONDUCTOR", ignoreCase = true) && it.esActivo
+                        }
+                    )
+                    else -> res
                 }
-            )
-            else -> res
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión al cargar conductores.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al cargar conductores.")
         }
     }
 

@@ -123,6 +123,52 @@ class FormHelpersTest {
     }
 
     @Test
+    fun validaFechaHoraFuturaCorrectamente() {
+        val ahora = java.time.LocalDateTime.of(2026, 11, 29, 14, 30, 0)
+        val hoy = ahora.toLocalDate()
+
+        // 1. Fecha pasada (ayer) -> Error
+        val errorPasado = FormHelpers.validarFechaHoraFutura(
+            fecha = hoy.minusDays(1),
+            hora = LocalTime.of(15, 0),
+            ahora = ahora
+        )
+        assertTrue(errorPasado != null && errorPasado.contains("día pasado"))
+
+        // 2. Fecha hoy, hora igual a la actual (14:30) -> Error
+        val errorHoraActual = FormHelpers.validarFechaHoraFutura(
+            fecha = hoy,
+            hora = LocalTime.of(14, 30),
+            ahora = ahora
+        )
+        assertTrue(errorHoraActual != null && errorHoraActual.contains("posterior a la actual"))
+
+        // 3. Fecha hoy, hora anterior a la actual (14:00) -> Error
+        val errorHoraPasada = FormHelpers.validarFechaHoraFutura(
+            fecha = hoy,
+            hora = LocalTime.of(14, 0),
+            ahora = ahora
+        )
+        assertTrue(errorHoraPasada != null && errorHoraPasada.contains("posterior a la actual"))
+
+        // 4. Fecha hoy, hora posterior a la actual (15:00) -> Válida (null)
+        val okHoyHoraFutura = FormHelpers.validarFechaHoraFutura(
+            fecha = hoy,
+            hora = LocalTime.of(15, 0),
+            ahora = ahora
+        )
+        assertNull(okHoyHoraFutura)
+
+        // 5. Fecha futura (mañana) -> Válida (null)
+        val okManana = FormHelpers.validarFechaHoraFutura(
+            fecha = hoy.plusDays(1),
+            hora = LocalTime.of(9, 0),
+            ahora = ahora
+        )
+        assertNull(okManana)
+    }
+
+    @Test
     fun userSessionEvaluaExpiracionYNecesidadDeRenovacion() {
         val ahora = 1_800_000_000_000L
         val cuatroHoras = 4L * 60L * 60L * 1_000L

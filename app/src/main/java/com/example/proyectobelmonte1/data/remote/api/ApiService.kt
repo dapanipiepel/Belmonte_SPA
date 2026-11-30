@@ -108,6 +108,9 @@ interface ApiService {
     @GET("api/usuarios")
     suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>>
 
+    @GET("api/conductores")
+    suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>>
+
     @GET("api/roles")
     suspend fun obtenerRoles(): Response<List<RolDto>>
 

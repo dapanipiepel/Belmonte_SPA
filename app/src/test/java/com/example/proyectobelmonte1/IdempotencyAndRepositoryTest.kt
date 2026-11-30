@@ -28,6 +28,7 @@ import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.MensajeResponse
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.OperacionEstadoResponse
+import okhttp3.ResponseBody
 import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.RevocarOtrasSesionesResponse
@@ -52,6 +53,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -258,6 +260,82 @@ class IdempotencyAndRepositoryTest {
         assertTrue(creado is Resultado.Exito)
         assertEquals(99L, (creado as Resultado.Exito).datos.idPasajero)
         assertEquals(listOf("clave-pas-1"), clavesEnviadas)
+    }
+
+    @Test
+    fun obtenerConductoresActivosLlamaEndpointConductoresYNoConsultaUsuarios() = runBlocking {
+        var llamoConductores = false
+        var llamoUsuarios = false
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> {
+                llamoConductores = true
+                return Response.success(
+                    listOf(
+                        UsuarioAuthDto(
+                            idUsuario = 7L,
+                            idPersona = 7L,
+                            nombreCompleto = "Conductor Directo",
+                            email = "cond7@belmonte.cl",
+                            rol = "CONDUCTOR",
+                            activo = 1
+                        )
+                    )
+                )
+            }
+
+            override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> {
+                llamoUsuarios = true
+                return Response.success(emptyList())
+            }
+        }
+
+        val repo = CatalogoRepository(api, IdempotencyKeyStore { "k1" }, gson)
+        val res = repo.obtenerConductoresActivos()
+
+        assertTrue(res is Resultado.Exito)
+        assertTrue(llamoConductores)
+        assertFalse(llamoUsuarios)
+        assertEquals(listOf(7L), (res as Resultado.Exito).datos.map { it.idUsuario })
+        assertEquals("Conductor Directo", res.datos.first().nombreCompleto)
+    }
+
+    @Test
+    fun obtenerConductoresActivosHaceFallbackAUsuariosCuandoConductoresDevuelveError() = runBlocking {
+        var llamoConductores = false
+        var llamoUsuarios = false
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> {
+                llamoConductores = true
+                return Response.error(404, "Not Found".toResponseBody(null))
+            }
+
+            override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> {
+                llamoUsuarios = true
+                return Response.success(
+                    listOf(
+                        UsuarioAuthDto(
+                            idUsuario = 2L,
+                            idPersona = 2L,
+                            nombreCompleto = "Conductor Fallback",
+                            email = "cond2@belmonte.cl",
+                            rol = "CONDUCTOR",
+                            activo = 1
+                        )
+                    )
+                )
+            }
+        }
+
+        val repo = CatalogoRepository(api, IdempotencyKeyStore { "k2" }, gson)
+        val res = repo.obtenerConductoresActivos()
+
+        assertTrue(res is Resultado.Exito)
+        assertTrue(llamoConductores)
+        assertTrue(llamoUsuarios)
+        assertEquals(listOf(2L), (res as Resultado.Exito).datos.map { it.idUsuario })
+        assertEquals("Conductor Fallback", res.datos.first().nombreCompleto)
     }
 
     @Test
@@ -673,6 +751,7 @@ class IdempotencyAndRepositoryTest {
     }
 
     private open class BaseFakeApiService : ApiService {
+        override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> = Response.success(emptyList())
         override suspend fun login(request: LoginRequest): Response<AuthResponse> = TODO()
         override suspend fun renovarSesion(): Response<AuthResponse> = TODO()
         override suspend fun logout(): Response<MensajeResponse> = TODO()

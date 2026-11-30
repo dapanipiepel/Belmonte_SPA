@@ -800,12 +800,20 @@ fun FormularioEditarRutaTraslado(
             modifier = Modifier.fillMaxWidth()
         )
 
+        val fechaHoraSinCambios = remember(claveEstado, fechaSeleccionada, horaSeleccionada) {
+            parsedInicial != null &&
+                fechaSeleccionada == parsedInicial.first &&
+                horaSeleccionada == parsedInicial.second
+        }
+        val errorFechaHora = if (fechaHoraSinCambios) null else FormHelpers.validarFechaHoraFutura(fechaSeleccionada, horaSeleccionada)
+
         SelectorFechaHoraRow(
             fechaSeleccionada = fechaSeleccionada,
             horaSeleccionada = horaSeleccionada,
             onFechaChange = { fechaSeleccionada = it },
             onHoraChange = { horaSeleccionada = it },
-            enabled = !cargando
+            enabled = !cargando,
+            errorTexto = errorFechaHora
         )
 
         OutlinedTextField(
@@ -844,6 +852,7 @@ fun FormularioEditarRutaTraslado(
                     val cOrig = comunaOrigenId
                     val cDest = comunaDestinoId
                     val minutos = duracionMinutos.trim().toLongOrNull() ?: 0L
+                    val errorFechaHora = if (fechaHoraSinCambios) null else FormHelpers.validarFechaHoraFutura(fechaSeleccionada, horaSeleccionada)
                     val rangoIso = FormHelpers.construirRangoIsoConOffset(
                         fecha = fechaSeleccionada,
                         hora = horaSeleccionada,
@@ -854,6 +863,8 @@ fun FormularioEditarRutaTraslado(
                             errorLocal = "Selecciona las comunas de origen y destino."
                         nuevoOrigen.isBlank() || nuevoDestino.isBlank() ->
                             errorLocal = "Completa las direcciones de origen y destino."
+                        errorFechaHora != null ->
+                            errorLocal = errorFechaHora
                         rangoIso == null ->
                             errorLocal = "La duración debe ser mayor a 0 minutos."
                         else -> {

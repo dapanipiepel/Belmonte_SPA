@@ -8,8 +8,8 @@ data class LoginRequest(
 )
 
 data class UsuarioAuthDto(
-    @SerializedName("idUsuario") val idUsuario: Long,
-    @SerializedName("idPersona") val idPersona: Long,
+    @SerializedName(value = "idUsuario", alternate = ["usuarioId"]) val idUsuario: Long,
+    @SerializedName("idPersona") val idPersona: Long = 0L,
     @SerializedName("nombreCompleto") val nombreCompleto: String? = null,
     @SerializedName("email") val email: String? = null,
     @SerializedName("rol") val rol: String? = null,

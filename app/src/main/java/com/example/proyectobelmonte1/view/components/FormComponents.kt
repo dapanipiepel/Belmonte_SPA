@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -15,6 +16,7 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -213,6 +215,41 @@ object FormHelpers {
         val region = c.nombreRegion?.trim()
         return if (!region.isNullOrBlank()) "${c.nombreComuna} ($region)" else c.nombreComuna
     }
+
+    /**
+     * Valida si la combinación de fecha y hora seleccionada es futura respecto al momento actual.
+     * Devuelve mensaje de error claro si es inválida, o null si es válida.
+     */
+    fun validarFechaHoraFutura(
+        fecha: LocalDate?,
+        hora: LocalTime?,
+        ahora: LocalDateTime = LocalDateTime.now(ZoneId.systemDefault())
+    ): String? {
+        if (fecha == null || hora == null) return null
+        val hoy = ahora.toLocalDate()
+        val seleccion = LocalDateTime.of(fecha, hora)
+
+        if (fecha.isBefore(hoy)) {
+            return "La fecha del viaje no puede ser un día pasado."
+        }
+        if (fecha == hoy && !seleccion.isAfter(ahora)) {
+            return "Si el viaje es hoy, debes elegir una hora posterior a la actual (${ahora.format(horaDisplayFormatter)})."
+        }
+        return null
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+object BloquearDiasPasadosSelectableDates : SelectableDates {
+    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+        val date = FormHelpers.pickerMillisToLocalDate(utcTimeMillis)
+        val today = LocalDate.now(ZoneId.systemDefault())
+        return !date.isBefore(today)
+    }
+
+    override fun isSelectableYear(year: Int): Boolean {
+        return year >= LocalDate.now(ZoneId.systemDefault()).year
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -280,35 +317,60 @@ fun SelectorFechaHoraRow(
     onFechaChange: (LocalDate) -> Unit,
     onHoraChange: (LocalTime) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    errorTexto: String? = null,
+    mostrarErrorAutomatico: Boolean = true
 ) {
     var mostrarDatePicker by remember { mutableStateOf(false) }
     var mostrarTimePicker by remember { mutableStateOf(false) }
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        OutlinedButton(
-            onClick = { mostrarDatePicker = true },
-            enabled = enabled,
-            modifier = Modifier.weight(1f)
+    val errorFechaHoraCalculado = remember(fechaSeleccionada, horaSeleccionada, mostrarErrorAutomatico) {
+        if (mostrarErrorAutomatico) {
+            FormHelpers.validarFechaHoraFutura(fechaSeleccionada, horaSeleccionada)
+        } else {
+            null
+        }
+    }
+    val errorAMostrar = errorTexto?.ifBlank { null } ?: errorFechaHoraCalculado
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(text = "Fecha: ${FormHelpers.formatearFechaDisplay(fechaSeleccionada)}")
+            OutlinedButton(
+                onClick = { mostrarDatePicker = true },
+                enabled = enabled,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(text = "Fecha: ${FormHelpers.formatearFechaDisplay(fechaSeleccionada)}")
+            }
+
+            OutlinedButton(
+                onClick = { mostrarTimePicker = true },
+                enabled = enabled,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(text = "Hora: ${FormHelpers.formatearHoraDisplay(horaSeleccionada)}")
+            }
         }
 
-        OutlinedButton(
-            onClick = { mostrarTimePicker = true },
-            enabled = enabled,
-            modifier = Modifier.weight(1f)
-        ) {
-            Text(text = "Hora: ${FormHelpers.formatearHoraDisplay(horaSeleccionada)}")
+        if (!errorAMostrar.isNullOrBlank()) {
+            Text(
+                text = errorAMostrar,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp, start = 4.dp)
+            )
         }
     }
 
     if (mostrarDatePicker) {
         val initialMillis = FormHelpers.localDateToPickerMillis(fechaSeleccionada ?: LocalDate.now())
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = initialMillis,
+            selectableDates = BloquearDiasPasadosSelectableDates
+        )
         DatePickerDialog(
             onDismissRequest = { mostrarDatePicker = false },
             confirmButton = {

@@ -437,6 +437,7 @@ class AdminUsuariosP43Test {
     )
 
     private open class StubAdminApiService : ApiService {
+        override suspend fun obtenerConductores(): Response<List<UsuarioAuthDto>> = Response.success(emptyList())
         override suspend fun login(request: LoginRequest): Response<AuthResponse> = TODO()
         override suspend fun renovarSesion(): Response<AuthResponse> = TODO()
         override suspend fun logout(): Response<MensajeResponse> = TODO()
