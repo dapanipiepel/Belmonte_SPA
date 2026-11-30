@@ -366,7 +366,7 @@ private fun DialogoFormularioEmpresa(
                 OutlinedTextField(
                     value = rutEmpresa,
                     onValueChange = { rutEmpresa = it; errorLocal = "" },
-                    label = { Text("RUT empresa (ej. 76123456-7)") },
+                    label = { Text("RUT empresa (ej. 76123456-0)") },
                     enabled = edicionHabilitada && !cargando && !modoOffline,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
