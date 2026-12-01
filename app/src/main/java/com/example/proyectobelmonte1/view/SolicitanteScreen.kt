@@ -615,9 +615,17 @@ fun SolicitanteScreen(
                         fechaHora = FormHelpers.formatearFechaHoraLocal(t.fechaHoraViaje),
                         fechaTermino = FormHelpers.formatearFechaHoraLocal(t.fechaHoraTerminoEstimado),
                         numeroVuelo = t.numeroVuelo,
-                        conductor = t.conductorId?.let { viajeViewModel.descripcionConductor(it) },
+                        conductor = t.conductorId?.let {
+                            viajeViewModel.descripcionConductorConReputacion(
+                                conductorId = it,
+                                promedioFallback = t.promedioCalificacionConductor,
+                                totalFallback = t.totalEvaluacionesConductor
+                            )
+                        },
                         vehiculo = t.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) },
                         estado = t.estadoSeguro,
+                        evaluado = t.estaEvaluado,
+                        calificacion = t.calificacion,
                         cargando = viajeViewModel.cargando,
                         onVerDetalle = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
                         onCancelar = { motivo, onSuccess ->
@@ -769,12 +777,17 @@ private fun TarjetaSolicitudSolicitante(
     conductor: String?,
     vehiculo: String?,
     estado: String,
+    evaluado: Boolean = false,
+    calificacion: Int? = null,
     cargando: Boolean,
     onVerDetalle: () -> Unit,
     onCancelar: (String, () -> Unit) -> Unit
 ) {
     var mostrandoCancelacion by rememberSaveable(trasladoId) { mutableStateOf(false) }
     val acciones = remember(estado) { TrasladoUiRules.accionesPara("SOLICITANTE", estado) }
+    val puedeEvaluar = remember(estado, evaluado) {
+        TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", estado, evaluado, modoOffline = false)
+    }
 
     LaunchedEffect(acciones.puedeCancelar) {
         if (!acciones.puedeCancelar) {
@@ -805,6 +818,23 @@ private fun TarjetaSolicitudSolicitante(
                 conductor = conductor,
                 vehiculo = vehiculo
             )
+
+            if (evaluado && calificacion != null) {
+                Text(
+                    text = "Servicio calificado: ★ $calificacion / 5",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            } else if (puedeEvaluar) {
+                Button(
+                    onClick = onVerDetalle,
+                    enabled = !cargando,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Calificar servicio y conductor")
+                }
+            }
 
             OutlinedButton(
                 onClick = onVerDetalle,

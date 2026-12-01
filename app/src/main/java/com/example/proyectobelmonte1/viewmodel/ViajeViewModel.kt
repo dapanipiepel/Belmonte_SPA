@@ -9,16 +9,19 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.NotificacionesRepository
+import com.example.proyectobelmonte1.data.PagoWebpayRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
 import com.example.proyectobelmonte1.data.fcm.ParsedFcmNotification
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
+import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
+import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
@@ -36,9 +39,33 @@ import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.model.AvisoNotificacion
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
+import com.example.proyectobelmonte1.view.components.ReputacionConductor
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
+
+/**
+ * Estado estrictamente en memoria de una transacción Webpay iniciada y pendiente de confirmación.
+ * El [token] es transitorio: nunca se persiste en Room/DataStore ni se expone en logs o UI.
+ */
+data class PagoWebpayPendiente(
+    val trasladoId: Long,
+    val monto: BigDecimal,
+    val buyOrder: String,
+    val sessionId: String,
+    val url: String,
+    val token: String,
+    val ambiente: String,
+    val navegadorAbierto: Boolean = false,
+    val confirmacionAutomaticaIntentada: Boolean = false
+) {
+    override fun toString(): String {
+        return "PagoWebpayPendiente(trasladoId=$trasladoId, monto=$monto, buyOrder=$buyOrder, " +
+            "sessionId=[REDACTED], url=${url.substringBefore('?')}, token=[REDACTED], " +
+            "ambiente=$ambiente, navegadorAbierto=$navegadorAbierto)"
+    }
+}
 
 class ViajeViewModel(
     application: Application,
@@ -46,7 +73,8 @@ class ViajeViewModel(
     private val viajeRepository: ViajeRepository,
     private val vehiculoRepository: VehiculoRepository?,
     private val catalogoRepository: CatalogoRepository?,
-    private val notificacionesRepository: NotificacionesRepository? = null
+    private val notificacionesRepository: NotificacionesRepository? = null,
+    private val pagoWebpayRepository: PagoWebpayRepository? = null
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -63,7 +91,8 @@ class ViajeViewModel(
         viajeRepository = container.viajeRepository,
         vehiculoRepository = container.vehiculoRepository,
         catalogoRepository = container.catalogoRepository,
-        notificacionesRepository = container.notificacionesRepository
+        notificacionesRepository = container.notificacionesRepository,
+        pagoWebpayRepository = container.pagoWebpayRepository
     )
 
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
@@ -136,6 +165,30 @@ class ViajeViewModel(
 
     var cargando by mutableStateOf(false)
         private set
+
+    var pagoWebpayPendiente by mutableStateOf<PagoWebpayPendiente?>(null)
+        private set
+
+    var procesandoPagoWebpay by mutableStateOf(false)
+        private set
+
+    var errorPagoWebpay by mutableStateOf<String?>(null)
+        private set
+
+    var ultimoResultadoWebpay by mutableStateOf<ConfirmarWebpayResponse?>(null)
+        private set
+
+    var enviandoEvaluacion by mutableStateOf(false)
+        private set
+
+    var errorEvaluacion by mutableStateOf<String?>(null)
+        private set
+
+    var reputacionConductores by mutableStateOf<Map<Long, ReputacionConductor>>(emptyMap())
+        private set
+
+    private var pagosConfirmadosEnSesion by mutableStateOf<Map<Long, ConfirmarWebpayResponse>>(emptyMap())
+    private var evaluacionesEnSesion by mutableStateOf<Map<Long, EvaluacionTrasladoResponse>>(emptyMap())
 
     var mensaje by mutableStateOf("")
         private set
@@ -211,12 +264,72 @@ class ViajeViewModel(
             usandoCacheOffline = false
             avisosNotificacion = emptyList()
             avisosNoLeidos = 0
+            pagoWebpayPendiente = null
+            procesandoPagoWebpay = false
+            errorPagoWebpay = null
+            ultimoResultadoWebpay = null
+            enviandoEvaluacion = false
+            errorEvaluacion = null
+            reputacionConductores = emptyMap()
+            pagosConfirmadosEnSesion = emptyMap()
+            evaluacionesEnSesion = emptyMap()
         }
         if (ownerId > 0L) {
             ownerUserIdActivo = ownerId
             observarBandejaAvisos(ownerId)
         }
     }
+
+    private fun registrarReputacionConductor(
+        conductorId: Long?,
+        promedio: Double?,
+        total: Int?
+    ) {
+        if (conductorId == null || promedio == null || total == null || total <= 0) return
+        val mapa = reputacionConductores.toMutableMap()
+        mapa[conductorId] = ReputacionConductor(promedio = promedio, totalEvaluaciones = total)
+        reputacionConductores = mapa
+        conductoresActivos = conductoresActivos.map { conductor ->
+            if (conductor.usuarioId == conductorId) {
+                conductor.copy(
+                    promedioCalificacionConductor = promedio,
+                    totalEvaluacionesConductor = total
+                )
+            } else {
+                conductor
+            }
+        }
+    }
+
+    private fun enriquecerTraslado(traslado: TrasladoResponse): TrasladoResponse {
+        registrarReputacionConductor(
+            conductorId = traslado.conductorId,
+            promedio = traslado.promedioCalificacionConductor,
+            total = traslado.totalEvaluacionesConductor
+        )
+        var resultado = traslado
+        val pagoLocal = pagosConfirmadosEnSesion[traslado.id]
+        if (resultado.estadoPagoNormalizado == null && pagoLocal != null) {
+            resultado = TrasladoUiRules.aplicarPagoEnTraslado(resultado, pagoLocal)
+        }
+        val evalLocal = evaluacionesEnSesion[traslado.id]
+        if (!resultado.estaEvaluado && evalLocal != null) {
+            resultado = TrasladoUiRules.aplicarEvaluacionEnTraslado(resultado, evalLocal)
+        }
+        val rep = resultado.conductorId?.let { reputacionConductores[it] }
+        if (rep != null &&
+            (resultado.promedioCalificacionConductor == null || resultado.totalEvaluacionesConductor == null)
+        ) {
+            resultado = resultado.copy(
+                promedioCalificacionConductor = resultado.promedioCalificacionConductor ?: rep.promedio,
+                totalEvaluacionesConductor = resultado.totalEvaluacionesConductor ?: rep.totalEvaluaciones
+            )
+        }
+        return resultado
+    }
+
+    private fun enriquecerListaTraslados(lista: List<TrasladoResponse>): List<TrasladoResponse> =
+        lista.map { enriquecerTraslado(it) }
 
     private suspend fun refrescarTrasladoTrasConflicto(
         trasladoId: Long,
@@ -316,6 +429,15 @@ class ViajeViewModel(
         avisosNotificacion = emptyList()
         avisosNoLeidos = 0
         reconciliandoAvisos = false
+        pagoWebpayPendiente = null
+        procesandoPagoWebpay = false
+        errorPagoWebpay = null
+        ultimoResultadoWebpay = null
+        enviandoEvaluacion = false
+        errorEvaluacion = null
+        reputacionConductores = emptyMap()
+        pagosConfirmadosEnSesion = emptyMap()
+        evaluacionesEnSesion = emptyMap()
         cargando = false
         mensaje = ""
         viewModelScope.launch {
@@ -368,12 +490,13 @@ class ViajeViewModel(
                     if (!esMismaSesionActiva(ownerId)) return@launch
                     when (val res = rec.resultadoLista) {
                         is Resultado.Exito -> {
-                            traslados = rec.trasladosActualizados
+                            val listaEnriquecida = enriquecerListaTraslados(rec.trasladosActualizados)
+                            traslados = listaEnriquecida
                             viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                             usandoCacheOffline = false
-                            val detalleRef = rec.detallePrioritario
+                            val detalleRef = rec.detallePrioritario?.let { enriquecerTraslado(it) }
                                 ?: trasladoDetalle?.let { actual ->
-                                    rec.trasladosActualizados.find { it.id == actual.id }
+                                    listaEnriquecida.find { it.id == actual.id }
                                 }
                             if (detalleRef != null && (trasladoDetalle?.id == detalleRef.id || trasladoPrioritarioId == detalleRef.id)) {
                                 trasladoDetalle = detalleRef
@@ -458,11 +581,12 @@ class ViajeViewModel(
         when (val res = resultadoLista) {
             is Resultado.Exito -> {
                 if (!esMismaSesionActiva(ownerId)) return
-                traslados = res.datos
+                val listaEnriquecida = enriquecerListaTraslados(res.datos)
+                traslados = listaEnriquecida
                 viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                 usandoCacheOffline = false
                 trasladoDetalle?.let { actual ->
-                    val actualizado = res.datos.find { it.id == actual.id }
+                    val actualizado = listaEnriquecida.find { it.id == actual.id }
                     if (actualizado != null) {
                         trasladoDetalle = actualizado
                     }
@@ -503,9 +627,10 @@ class ViajeViewModel(
         ownerId: Long
     ) {
         if (!esMismaSesionActiva(ownerId)) return
-        traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, actualizado)
-        if (trasladoDetalle?.id == actualizado.id) {
-            trasladoDetalle = actualizado
+        val enriquecido = enriquecerTraslado(actualizado)
+        traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
+        if (trasladoDetalle?.id == enriquecido.id) {
+            trasladoDetalle = enriquecido
         }
         if (ownerId > 0L) {
             viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
@@ -538,7 +663,26 @@ class ViajeViewModel(
     private suspend fun cargarConductoresActivosInterno() {
         catalogoRepository?.let { repo ->
             when (val res = repo.obtenerConductoresActivos()) {
-                is Resultado.Exito -> conductoresActivos = res.datos
+                is Resultado.Exito -> {
+                    res.datos.forEach { c ->
+                        registrarReputacionConductor(
+                            conductorId = c.usuarioId,
+                            promedio = c.promedioCalificacionConductor,
+                            total = c.totalEvaluacionesConductor
+                        )
+                    }
+                    conductoresActivos = res.datos.map { c ->
+                        val rep = reputacionConductores[c.usuarioId]
+                        if (rep != null) {
+                            c.copy(
+                                promedioCalificacionConductor = c.promedioCalificacionConductor ?: rep.promedio,
+                                totalEvaluacionesConductor = c.totalEvaluacionesConductor ?: rep.totalEvaluaciones
+                            )
+                        } else {
+                            c
+                        }
+                    }
+                }
                 is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
                 is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
                 is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
@@ -754,8 +898,9 @@ class ViajeViewModel(
                         cargando = false
                         return@launch
                     }
-                    trasladoDetalle = res.datos
-                    traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, res.datos)
+                    val enriquecido = enriquecerTraslado(res.datos)
+                    trasladoDetalle = enriquecido
+                    traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
                     if (ownerId > 0L) {
                         viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                     }
@@ -1185,6 +1330,410 @@ class ViajeViewModel(
             ?.takeIf { it.isNotBlank() }
             ?.let { return it }
         return "Usuario #$usuarioId"
+    }
+
+    // --- CU-13: PAGO WEBPAY INTEGRACIÓN Y BOLETA ---
+
+    fun iniciarPagoWebpay(
+        trasladoId: Long,
+        monto: BigDecimal,
+        returnUrl: String? = null,
+        onUrlLista: (String) -> Unit = {}
+    ) {
+        if (procesandoPagoWebpay) return
+        val repo = pagoWebpayRepository ?: run {
+            val msg = "Servicio de pagos Webpay no disponible."
+            errorPagoWebpay = msg
+            publicarMensaje(msg)
+            return
+        }
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) return@launch
+            val ownerId = session.idUsuario
+            asegurarAislamientoUsuario(ownerId, session.rol)
+
+            val actual = trasladoDetalle?.takeIf { it.id == trasladoId }
+                ?: traslados.find { it.id == trasladoId }
+            if (actual != null && !TrasladoUiRules.puedePagarWebpay(
+                    rol = session.rol,
+                    estado = actual.estadoSeguro,
+                    estadoPago = actual.estadoPagoNormalizado,
+                    modoOffline = false
+                )
+            ) {
+                val msg = when {
+                    !session.rol.equals("ADMINISTRADOR", ignoreCase = true) ->
+                        "Solo el administrador de empresa puede iniciar pagos Webpay."
+                    actual.pagoAprobado ->
+                        "Este traslado ya cuenta con un pago aprobado."
+                    else ->
+                        "Un traslado cancelado no admite pago con Webpay."
+                }
+                errorPagoWebpay = msg
+                publicarMensaje(msg)
+                return@launch
+            }
+
+            procesandoPagoWebpay = true
+            errorPagoWebpay = null
+            ultimoResultadoWebpay = null
+            when (val res = repo.iniciarPagoWebpay(trasladoId = trasladoId, monto = monto, returnUrl = returnUrl)) {
+                is Resultado.Exito -> {
+                    if (!esMismaSesionActiva(ownerId)) {
+                        procesandoPagoWebpay = false
+                        return@launch
+                    }
+                    val resp = res.datos
+                    val url = resp.url.orEmpty().trim()
+                    val token = resp.token.orEmpty().trim()
+                    pagoWebpayPendiente = PagoWebpayPendiente(
+                        trasladoId = resp.trasladoId,
+                        monto = resp.monto ?: monto,
+                        buyOrder = resp.buyOrder.orEmpty(),
+                        sessionId = resp.sessionId.orEmpty(),
+                        url = url,
+                        token = token,
+                        ambiente = resp.ambienteSeguro,
+                        navegadorAbierto = false,
+                        confirmacionAutomaticaIntentada = false
+                    )
+                    onUrlLista(url)
+                }
+                is Resultado.ErrorRed -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (esMismaSesionActiva(ownerId) && !res.sesionExpirada) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                        when (res.codigo) {
+                            409 -> refrescarTrasladoTrasConflicto(
+                                trasladoId = trasladoId,
+                                ownerId = ownerId,
+                                incluirFlotaInactiva = true,
+                                cargarConductores = true
+                            )
+                            404 -> eliminarTrasladoDeEstado(trasladoId, ownerId)
+                        }
+                    }
+                }
+                is Resultado.OperacionPendiente -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ResultadoIncierto -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+            }
+            procesandoPagoWebpay = false
+        }
+    }
+
+    fun marcarWebpayNavegadorAbierto(trasladoId: Long) {
+        val actual = pagoWebpayPendiente ?: return
+        if (actual.trasladoId == trasladoId) {
+            pagoWebpayPendiente = actual.copy(
+                navegadorAbierto = true,
+                confirmacionAutomaticaIntentada = false
+            )
+        }
+    }
+
+    fun confirmarPagoWebpay(
+        trasladoId: Long,
+        cancelado: Boolean = false
+    ) {
+        if (procesandoPagoWebpay) return
+        val pendiente = pagoWebpayPendiente?.takeIf { it.trasladoId == trasladoId } ?: return
+        val repo = pagoWebpayRepository ?: run {
+            val msg = "Servicio de pagos Webpay no disponible."
+            errorPagoWebpay = msg
+            publicarMensaje(msg)
+            return
+        }
+        pagoWebpayPendiente = pendiente.copy(confirmacionAutomaticaIntentada = true)
+
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) return@launch
+            val ownerId = session.idUsuario
+            asegurarAislamientoUsuario(ownerId, session.rol)
+
+            procesandoPagoWebpay = true
+            errorPagoWebpay = null
+            when (val res = repo.confirmarPagoWebpay(
+                trasladoId = trasladoId,
+                tokenWs = pendiente.token,
+                cancelado = cancelado,
+                monto = pendiente.monto,
+                ownerUserId = ownerId
+            )) {
+                is Resultado.Exito -> {
+                    if (!esMismaSesionActiva(ownerId)) {
+                        procesandoPagoWebpay = false
+                        return@launch
+                    }
+                    val confirmacion = res.datos
+                    // El token transitorio se descarta de memoria inmediatamente al concluir la confirmación
+                    pagoWebpayPendiente = null
+                    ultimoResultadoWebpay = confirmacion
+                    pagosConfirmadosEnSesion = pagosConfirmadosEnSesion + (trasladoId to confirmacion)
+
+                    traslados = traslados.map { t ->
+                        if (t.id == trasladoId) TrasladoUiRules.aplicarPagoEnTraslado(t, confirmacion) else t
+                    }
+                    trasladoDetalle?.takeIf { it.id == trasladoId }?.let { det ->
+                        trasladoDetalle = TrasladoUiRules.aplicarPagoEnTraslado(det, confirmacion)
+                    }
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+
+                    val aviso = if (confirmacion.estaAprobado) {
+                        val boleta = confirmacion.numeroBoleta?.takeIf { it.isNotBlank() }
+                        if (boleta != null) {
+                            "Pago Webpay aprobado. Boleta emitida: $boleta."
+                        } else {
+                            "Pago Webpay aprobado correctamente."
+                        }
+                    } else {
+                        "Pago Webpay rechazado o cancelado. Puedes reintentar el pago."
+                    }
+                    publicarMensaje(aviso)
+
+                    // Refrescar estado autoritativo del traslado y su historial
+                    when (val detRes = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)) {
+                        is Resultado.Exito -> aplicarTrasladoActualizado(detRes.datos, ownerId)
+                        else -> Unit
+                    }
+                }
+                is Resultado.ErrorRed -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (esMismaSesionActiva(ownerId) && !res.sesionExpirada) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                        when (res.codigo) {
+                            403, 404, 409 -> {
+                                pagoWebpayPendiente = null
+                                if (res.codigo == 409) {
+                                    refrescarTrasladoTrasConflicto(
+                                        trasladoId = trasladoId,
+                                        ownerId = ownerId,
+                                        incluirFlotaInactiva = true,
+                                        cargarConductores = true
+                                    )
+                                } else if (res.codigo == 404) {
+                                    eliminarTrasladoDeEstado(trasladoId, ownerId)
+                                }
+                            }
+                        }
+                    }
+                }
+                is Resultado.OperacionPendiente -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ResultadoIncierto -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorPagoWebpay = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+            }
+            procesandoPagoWebpay = false
+        }
+    }
+
+    fun cancelarFlujoWebpayLocal() {
+        pagoWebpayPendiente = null
+        errorPagoWebpay = null
+    }
+
+    fun limpiarErrorPagoWebpay() {
+        errorPagoWebpay = null
+    }
+
+    // --- CU-14: CALIFICAR SERVICIO Y CONDUCTOR EN TRASLADOS FINALIZADOS ---
+
+    fun evaluarTraslado(
+        trasladoId: Long,
+        calificacion: Int,
+        comentario: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (enviandoEvaluacion) return
+        val errorValidacion = TrasladoUiRules.validarEvaluacion(calificacion, comentario)
+        if (errorValidacion != null) {
+            errorEvaluacion = errorValidacion
+            publicarMensaje(errorValidacion)
+            return
+        }
+
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) return@launch
+            val ownerId = session.idUsuario
+            val esAdmin = session.rol.equals("ADMINISTRADOR", ignoreCase = true)
+            asegurarAislamientoUsuario(ownerId, session.rol)
+
+            val actual = trasladoDetalle?.takeIf { it.id == trasladoId }
+                ?: traslados.find { it.id == trasladoId }
+            if (actual != null && !TrasladoUiRules.puedeEvaluarTraslado(
+                    rol = session.rol,
+                    estado = actual.estadoSeguro,
+                    evaluado = actual.estaEvaluado,
+                    modoOffline = false
+                )
+            ) {
+                val msg = when {
+                    actual.estaEvaluado -> "Este traslado ya fue evaluado previamente."
+                    TrasladoUiRules.normalizarEstado(actual.estadoSeguro) != "FINALIZADO" ->
+                        "Solo puedes evaluar traslados en estado FINALIZADO."
+                    else -> "No tienes permisos para evaluar este traslado."
+                }
+                errorEvaluacion = msg
+                publicarMensaje(msg)
+                return@launch
+            }
+
+            enviandoEvaluacion = true
+            errorEvaluacion = null
+            when (val res = viajeRepository.evaluarTraslado(
+                trasladoId = trasladoId,
+                calificacion = calificacion,
+                comentario = comentario,
+                ownerUserId = ownerId
+            )) {
+                is Resultado.Exito -> {
+                    if (!esMismaSesionActiva(ownerId)) {
+                        enviandoEvaluacion = false
+                        return@launch
+                    }
+                    val eval = res.datos
+                    evaluacionesEnSesion = evaluacionesEnSesion + (trasladoId to eval)
+                    val conductorObjetivo = eval.conductorId ?: actual?.conductorId
+                    registrarReputacionConductor(
+                        conductorId = conductorObjetivo,
+                        promedio = eval.promedioCalificacionConductor,
+                        total = eval.totalEvaluacionesConductor
+                    )
+
+                    var listaActualizada = traslados.map { t ->
+                        if (t.id == trasladoId) TrasladoUiRules.aplicarEvaluacionEnTraslado(t, eval) else t
+                    }
+                    if (conductorObjetivo != null) {
+                        listaActualizada = TrasladoUiRules.aplicarReputacionConductorEnLista(
+                            lista = listaActualizada,
+                            conductorId = conductorObjetivo,
+                            promedio = eval.promedioCalificacionConductor,
+                            totalEvaluaciones = eval.totalEvaluacionesConductor
+                        )
+                    }
+                    traslados = listaActualizada
+                    trasladoDetalle?.takeIf { it.id == trasladoId }?.let { det ->
+                        trasladoDetalle = TrasladoUiRules.aplicarEvaluacionEnTraslado(det, eval)
+                    }
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+
+                    val repTexto = TrasladoUiRules.formatearReputacionConductor(
+                        eval.promedioCalificacionConductor,
+                        eval.totalEvaluacionesConductor
+                    )
+                    val aviso = if (repTexto != null) {
+                        "Evaluación registrada ($calificacion/5). Conductor: $repTexto."
+                    } else {
+                        "Evaluación registrada correctamente ($calificacion/5)."
+                    }
+                    publicarMensaje(aviso)
+                    onSuccess()
+                }
+                is Resultado.ErrorRed -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorEvaluacion = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (esMismaSesionActiva(ownerId) && !res.sesionExpirada) {
+                        errorEvaluacion = res.mensaje
+                        publicarMensaje(res.mensaje)
+                        when (res.codigo) {
+                            409 -> refrescarTrasladoTrasConflicto(
+                                trasladoId = trasladoId,
+                                ownerId = ownerId,
+                                incluirFlotaInactiva = esAdmin,
+                                cargarConductores = esAdmin
+                            )
+                            404 -> eliminarTrasladoDeEstado(trasladoId, ownerId)
+                        }
+                    }
+                }
+                is Resultado.OperacionPendiente -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorEvaluacion = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+                is Resultado.ResultadoIncierto -> {
+                    if (esMismaSesionActiva(ownerId)) {
+                        errorEvaluacion = res.mensaje
+                        publicarMensaje(res.mensaje)
+                    }
+                }
+            }
+            enviandoEvaluacion = false
+        }
+    }
+
+    fun limpiarErrorEvaluacion() {
+        errorEvaluacion = null
+    }
+
+    fun reputacionConductorPara(
+        conductorId: Long?,
+        promedioFallback: Double? = null,
+        totalFallback: Int? = null
+    ): ReputacionConductor? {
+        if (conductorId != null) {
+            reputacionConductores[conductorId]?.let { return it }
+            conductoresActivos.find { it.usuarioId == conductorId }?.let { c ->
+                val p = c.promedioCalificacionConductor
+                val t = c.totalEvaluacionesConductor
+                if (p != null && t != null && t > 0) {
+                    return ReputacionConductor(p, t)
+                }
+            }
+        }
+        if (promedioFallback != null && totalFallback != null && totalFallback > 0) {
+            return ReputacionConductor(promedioFallback, totalFallback)
+        }
+        return null
+    }
+
+    fun descripcionConductorConReputacion(
+        conductorId: Long?,
+        promedioFallback: Double? = null,
+        totalFallback: Int? = null
+    ): String {
+        val base = descripcionConductor(conductorId)
+        if (conductorId == null) return base
+        val rep = reputacionConductorPara(conductorId, promedioFallback, totalFallback)
+        val badge = TrasladoUiRules.formatearReputacionConductor(rep?.promedio, rep?.totalEvaluaciones)
+        return if (badge != null) "$base · $badge" else base
     }
 
     fun descripcionVehiculo(vehiculoId: Long?): String {

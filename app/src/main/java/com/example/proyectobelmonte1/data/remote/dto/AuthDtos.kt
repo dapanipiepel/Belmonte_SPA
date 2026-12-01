@@ -13,7 +13,11 @@ data class UsuarioAuthDto(
     @SerializedName("nombreCompleto") val nombreCompleto: String? = null,
     @SerializedName("email") val email: String? = null,
     @SerializedName("rol") val rol: String? = null,
-    @SerializedName("activo") val activo: Int = 1
+    @SerializedName("activo") val activo: Int = 1,
+    @SerializedName(value = "promedioCalificacionConductor", alternate = ["promedioCalificacion"])
+    val promedioCalificacionConductor: Double? = null,
+    @SerializedName(value = "totalEvaluacionesConductor", alternate = ["totalEvaluaciones"])
+    val totalEvaluacionesConductor: Int? = null
 ) {
     val esActivo: Boolean
         get() = activo == 1
@@ -21,7 +25,11 @@ data class UsuarioAuthDto(
 
 data class ConductorDto(
     @SerializedName("usuarioId") val usuarioId: Long,
-    @SerializedName("nombreCompleto") val nombreCompleto: String? = null
+    @SerializedName("nombreCompleto") val nombreCompleto: String? = null,
+    @SerializedName(value = "promedioCalificacionConductor", alternate = ["promedioCalificacion"])
+    val promedioCalificacionConductor: Double? = null,
+    @SerializedName(value = "totalEvaluacionesConductor", alternate = ["totalEvaluaciones"])
+    val totalEvaluacionesConductor: Int? = null
 )
 
 data class AuthResponse(

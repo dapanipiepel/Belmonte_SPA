@@ -333,5 +333,8 @@ class P42ConsistencyAndDiTest {
         override suspend fun verificarQrTraslado(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.VerificarQrRequest): Response<com.example.proyectobelmonte1.data.remote.dto.VerificarQrResponse> = TODO()
         override suspend fun registrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
         override suspend fun desregistrarDispositivo(request: com.example.proyectobelmonte1.data.remote.dto.RegistrarDispositivoRequest): Response<MensajeResponse> = Response.success(MensajeResponse("OK"))
+        override suspend fun iniciarPagoWebpay(request: com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayRequest): Response<com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayResponse> = TODO()
+        override suspend fun confirmarPagoWebpay(request: com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayRequest): Response<com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse> = TODO()
+        override suspend fun evaluarTraslado(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.EvaluarTrasladoRequest): Response<com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse> = TODO()
     }
 }

@@ -24,6 +24,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,11 +37,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BadgeReputacionConductor
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
@@ -50,7 +55,10 @@ import com.example.proyectobelmonte1.view.components.FormularioAsignarConductorV
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
 import com.example.proyectobelmonte1.view.components.ItemHistorialTimeline
+import com.example.proyectobelmonte1.view.components.TarjetaEvaluacionTraslado
+import com.example.proyectobelmonte1.view.components.TarjetaPagoWebpay
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import com.example.proyectobelmonte1.view.components.WebpayBrowserLauncher
 import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
@@ -71,12 +79,34 @@ fun DetalleViajeScreen(
     onVolver: () -> Unit = { navController?.popBackStack() }
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var mensajePrecision by rememberSaveable(viajeId) { mutableStateOf("") }
     var modoAccion by rememberSaveable(viajeId) { mutableStateOf(ModoAccionDetalle.NINGUNO) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(viajeId) {
+        viajeViewModel.limpiarErrorPagoWebpay()
+        viajeViewModel.limpiarErrorEvaluacion()
         viajeViewModel.cargarDetalle(viajeId)
+    }
+
+    // Al volver desde Chrome Custom Tabs / navegador de Webpay, confirma automáticamente el pago
+    DisposableEffect(lifecycleOwner, viajeId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val pendiente = viajeViewModel.pagoWebpayPendiente
+                if (pendiente != null &&
+                    pendiente.trasladoId == viajeId &&
+                    pendiente.navegadorAbierto &&
+                    !pendiente.confirmacionAutomaticaIntentada &&
+                    !viajeViewModel.procesandoPagoWebpay
+                ) {
+                    viajeViewModel.confirmarPagoWebpay(trasladoId = viajeId, cancelado = false)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(viajeViewModel.mensajeEventId) {
@@ -91,13 +121,15 @@ fun DetalleViajeScreen(
     val historialActual = viajeViewModel.historialPara(viajeId)
 
     val rolEfectivo = userRole.ifBlank { viajeViewModel.rolUsuarioActual }
+    val esAdministrador = TrasladoUiRules.normalizarRol(rolEfectivo) == "ADMINISTRADOR"
 
     val datos = remember(
         traslado,
         viajeLocal,
         viajeViewModel.comunas,
         viajeViewModel.vehiculos,
-        viajeViewModel.conductoresActivos
+        viajeViewModel.conductoresActivos,
+        viajeViewModel.reputacionConductores
     ) {
         TrasladoUiRules.resolverDetalleTraslado(
             traslado = traslado,
@@ -105,7 +137,10 @@ fun DetalleViajeScreen(
             direccionConComuna = { dir, comunaId -> viajeViewModel.direccionConComuna(dir, comunaId) },
             descripcionPasajeros = { ids -> viajeViewModel.descripcionPasajeros(ids) },
             descripcionConductor = { id -> viajeViewModel.descripcionConductor(id) },
-            descripcionVehiculo = { id -> viajeViewModel.descripcionVehiculo(id) }
+            descripcionVehiculo = { id -> viajeViewModel.descripcionVehiculo(id) },
+            reputacionConductor = { cId, prom, tot ->
+                viajeViewModel.reputacionConductorPara(cId, prom, tot)
+            }
         )
     }
 
@@ -217,6 +252,27 @@ fun DetalleViajeScreen(
                             conductor = datos.conductor,
                             vehiculo = datos.vehiculo
                         )
+
+                        if (datos.conductorId != null &&
+                            datos.promedioCalificacionConductor != null &&
+                            (datos.totalEvaluacionesConductor ?: 0) > 0
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Calificación del conductor",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                BadgeReputacionConductor(
+                                    promedio = datos.promedioCalificacionConductor,
+                                    totalEvaluaciones = datos.totalEvaluacionesConductor
+                                )
+                            }
+                        }
 
                         if (acciones.esEstadoTerminal) {
                             Text(
@@ -437,6 +493,81 @@ fun DetalleViajeScreen(
                         }
                     }
                 }
+            }
+
+            // --- CU-13: PAGO CON WEBPAY INTEGRACIÓN Y BOLETA ---
+            if (traslado != null || viajeLocal != null) {
+                TarjetaPagoWebpay(
+                    trasladoId = viajeId,
+                    estadoTraslado = datos.estado,
+                    esAdministrador = esAdministrador,
+                    modoOffline = modoOfflineDetalle,
+                    estadoPago = datos.estadoPago,
+                    numeroBoleta = datos.numeroBoleta,
+                    fechaPago = datos.fechaPago,
+                    montoPago = datos.montoPago,
+                    metodoPago = datos.metodoPago,
+                    pagoPendiente = viajeViewModel.pagoWebpayPendiente?.takeIf { it.trasladoId == viajeId },
+                    procesando = viajeViewModel.procesandoPagoWebpay,
+                    errorMensaje = viajeViewModel.errorPagoWebpay,
+                    onIniciarPago = { monto ->
+                        viajeViewModel.iniciarPagoWebpay(
+                            trasladoId = viajeId,
+                            monto = monto,
+                            onUrlLista = { url ->
+                                val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url)
+                                if (apertura.isSuccess) {
+                                    viajeViewModel.marcarWebpayNavegadorAbierto(viajeId)
+                                } else {
+                                    mensajePrecision = apertura.exceptionOrNull()?.message
+                                        ?: "No se pudo abrir Chrome Custom Tabs. Usa los botones de confirmación controlada."
+                                }
+                            }
+                        )
+                    },
+                    onAbrirWebpayNuevamente = { url ->
+                        val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url)
+                        if (apertura.isSuccess) {
+                            viajeViewModel.marcarWebpayNavegadorAbierto(viajeId)
+                        } else {
+                            mensajePrecision = apertura.exceptionOrNull()?.message
+                                ?: "No se pudo abrir Chrome Custom Tabs."
+                        }
+                    },
+                    onConfirmarPago = { cancelado ->
+                        viajeViewModel.confirmarPagoWebpay(
+                            trasladoId = viajeId,
+                            cancelado = cancelado
+                        )
+                    },
+                    onDescartarPendiente = { viajeViewModel.cancelarFlujoWebpayLocal() },
+                    onLimpiarError = { viajeViewModel.limpiarErrorPagoWebpay() }
+                )
+
+                // --- CU-14: CALIFICAR SERVICIO Y CONDUCTOR EN TRASLADOS FINALIZADOS ---
+                TarjetaEvaluacionTraslado(
+                    trasladoId = viajeId,
+                    estadoTraslado = datos.estado,
+                    rolUsuario = rolEfectivo,
+                    modoOffline = modoOfflineDetalle,
+                    evaluado = datos.evaluado,
+                    calificacionActual = datos.calificacion,
+                    comentarioActual = datos.comentarioEvaluacion,
+                    fechaEvaluacion = datos.fechaEvaluacion,
+                    conductorNombre = datos.conductor,
+                    promedioConductor = datos.promedioCalificacionConductor,
+                    totalEvaluacionesConductor = datos.totalEvaluacionesConductor,
+                    enviando = viajeViewModel.enviandoEvaluacion,
+                    errorMensaje = viajeViewModel.errorEvaluacion,
+                    onEnviarEvaluacion = { calificacion, comentario ->
+                        viajeViewModel.evaluarTraslado(
+                            trasladoId = viajeId,
+                            calificacion = calificacion,
+                            comentario = comentario
+                        )
+                    },
+                    onLimpiarError = { viajeViewModel.limpiarErrorEvaluacion() }
+                )
             }
 
             Text(

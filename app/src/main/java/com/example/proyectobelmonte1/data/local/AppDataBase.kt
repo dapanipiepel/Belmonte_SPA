@@ -12,7 +12,7 @@ import com.example.proyectobelmonte1.model.Viaje
 
 @Database(
     entities = [Viaje::class, AvisoNotificacion::class],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 @TypeConverters(EstadoViajeConverter::class)
@@ -140,6 +140,27 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración v4 -> v5:
+         * - Añade columnas de resumen no sensible de pago Webpay (sin token transitorio)
+         *   y estado de evaluación del traslado / métricas del conductor en `viajes`.
+         */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `estadoPago` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `numeroBoleta` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `fechaPago` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `montoPago` REAL")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `metodoPago` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `evaluado` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `calificacion` INTEGER")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `comentarioEvaluacion` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `fechaEvaluacion` TEXT")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `promedioCalificacionConductor` REAL")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `totalEvaluacionesConductor` INTEGER")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instancia = INSTANCE ?: Room.databaseBuilder(
@@ -147,7 +168,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "belmonte_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
 

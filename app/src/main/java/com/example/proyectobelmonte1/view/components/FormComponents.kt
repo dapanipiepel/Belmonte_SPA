@@ -194,7 +194,12 @@ object FormHelpers {
     fun etiquetaConductor(conductor: ConductorDto): String {
         val nombre = conductor.nombreCompleto?.trim()?.ifBlank { null }
             ?: "Conductor"
-        return "$nombre (#${conductor.usuarioId})"
+        val base = "$nombre (#${conductor.usuarioId})"
+        val reputacion = TrasladoUiRules.formatearReputacionConductor(
+            promedio = conductor.promedioCalificacionConductor,
+            totalEvaluaciones = conductor.totalEvaluacionesConductor
+        )
+        return if (reputacion != null) "$base · $reputacion" else base
     }
 
     fun etiquetaVehiculo(v: VehiculoResponse): String {

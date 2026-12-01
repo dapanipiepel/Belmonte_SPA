@@ -8,6 +8,7 @@ import com.example.proyectobelmonte1.data.AdminUsuariosRepository
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.CatalogoRepository
 import com.example.proyectobelmonte1.data.NotificacionesRepository
+import com.example.proyectobelmonte1.data.PagoWebpayRepository
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeQrRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
@@ -40,6 +41,8 @@ interface AppContainer {
     val notificacionesRepository: NotificacionesRepository?
         get() = null
     val fcmDeviceSyncCoordinator: FcmDeviceSyncCoordinator?
+        get() = null
+    val pagoWebpayRepository: PagoWebpayRepository?
         get() = null
 
     fun viewModelFactory(application: Application): ViewModelProvider.Factory =
@@ -90,6 +93,14 @@ class DefaultAppContainer(
         ViajeQrRepository(
             apiService = apiService,
             jwksCacheStore = qrJwksCacheStore
+        )
+    }
+
+    override val pagoWebpayRepository: PagoWebpayRepository by lazy {
+        PagoWebpayRepository(
+            apiService = apiService,
+            viajeDao = database.viajeDao(),
+            ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
         )
     }
 

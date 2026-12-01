@@ -582,6 +582,23 @@ class FcmRecoverableNotificationsTest {
         override suspend fun eliminarTodosViajes() {
             items.clear()
         }
+
+        override suspend fun actualizarReputacionConductor(
+            ownerUserId: Long,
+            conductorId: Long,
+            promedio: Double?,
+            total: Int?
+        ) {
+            for (i in items.indices) {
+                val item = items[i]
+                if (item.ownerUserId == ownerUserId && item.conductorId == conductorId) {
+                    items[i] = item.copy(
+                        promedioCalificacionConductor = promedio,
+                        totalEvaluacionesConductor = total
+                    )
+                }
+            }
+        }
     }
 
     private class InMemoryAvisoDao : AvisoNotificacionDao {
@@ -736,5 +753,8 @@ class FcmRecoverableNotificationsTest {
         override suspend fun verificarQrTraslado(id: Long, request: VerificarQrRequest): Response<VerificarQrResponse> = TODO()
         override suspend fun registrarDispositivo(request: RegistrarDispositivoRequest): Response<MensajeResponse> = TODO()
         override suspend fun desregistrarDispositivo(request: RegistrarDispositivoRequest): Response<MensajeResponse> = TODO()
+        override suspend fun iniciarPagoWebpay(request: com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayRequest): Response<com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayResponse> = TODO()
+        override suspend fun confirmarPagoWebpay(request: com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayRequest): Response<com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse> = TODO()
+        override suspend fun evaluarTraslado(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.EvaluarTrasladoRequest): Response<com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse> = TODO()
     }
 }

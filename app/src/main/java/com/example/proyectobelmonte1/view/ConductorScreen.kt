@@ -37,6 +37,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BadgeReputacionConductor
 import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
@@ -148,6 +149,38 @@ fun ConductorScreen(
                     enabled = !viajeViewModel.cargando
                 ) {
                     Text(if (viajeViewModel.cargando) "Actualizando..." else "Actualizar")
+                }
+            }
+
+            val reputacionPropia = remember(remotosConductor, viajeViewModel.reputacionConductores) {
+                val sample = remotosConductor.firstOrNull {
+                    it.promedioCalificacionConductor != null && (it.totalEvaluacionesConductor ?: 0) > 0
+                }
+                if (sample != null) {
+                    viajeViewModel.reputacionConductorPara(
+                        conductorId = sample.conductorId,
+                        promedioFallback = sample.promedioCalificacionConductor,
+                        totalFallback = sample.totalEvaluacionesConductor
+                    )
+                } else {
+                    viajeViewModel.reputacionConductores.values.firstOrNull()
+                }
+            }
+            if (reputacionPropia != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Tu calificación promedio:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    BadgeReputacionConductor(
+                        promedio = reputacionPropia.promedio,
+                        totalEvaluaciones = reputacionPropia.totalEvaluaciones
+                    )
                 }
             }
 

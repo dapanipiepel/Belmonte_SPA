@@ -43,6 +43,17 @@ interface ViajeDao {
     @Query("DELETE FROM viajes")
     suspend fun eliminarTodosViajes()
 
+    @Query(
+        "UPDATE viajes SET promedioCalificacionConductor = :promedio, totalEvaluacionesConductor = :total " +
+            "WHERE ownerUserId = :ownerUserId AND conductorId = :conductorId"
+    )
+    suspend fun actualizarReputacionConductor(
+        ownerUserId: Long,
+        conductorId: Long,
+        promedio: Double?,
+        total: Int?
+    )
+
     @Transaction
     suspend fun sincronizarViajes(ownerUserId: Long, viajes: List<Viaje>) {
         eliminarViajesDeUsuario(ownerUserId)

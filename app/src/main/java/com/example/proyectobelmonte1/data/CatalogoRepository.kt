@@ -110,7 +110,14 @@ class CatalogoRepository(
                         is Resultado.Exito -> Resultado.Exito(
                             res.datos
                                 .filter { it.rol.equals("CONDUCTOR", ignoreCase = true) && it.esActivo }
-                                .map { ConductorDto(usuarioId = it.idUsuario, nombreCompleto = it.nombreCompleto) }
+                                .map {
+                                    ConductorDto(
+                                        usuarioId = it.idUsuario,
+                                        nombreCompleto = it.nombreCompleto,
+                                        promedioCalificacionConductor = it.promedioCalificacionConductor,
+                                        totalEvaluacionesConductor = it.totalEvaluacionesConductor
+                                    )
+                                }
                         )
                         is Resultado.ErrorRed -> res
                         is Resultado.ErrorNegocio -> res

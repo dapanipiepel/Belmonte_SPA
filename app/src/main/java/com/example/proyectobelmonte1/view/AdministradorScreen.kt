@@ -58,6 +58,7 @@ import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.admin.AdminEmpresasSection
 import com.example.proyectobelmonte1.view.admin.AdminPersonasInvitacionesSection
 import com.example.proyectobelmonte1.view.admin.AdminUsuariosSection
+import com.example.proyectobelmonte1.view.components.BadgeEstadoPago
 import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
@@ -680,7 +681,11 @@ fun AdministradorScreen(
                                 origenDisplay = viajeViewModel.direccionConComuna(t.origen?.direccionSegura, t.origen?.comunaId),
                                 destinoDisplay = viajeViewModel.direccionConComuna(t.destino?.direccionSegura, t.destino?.comunaId),
                                 pasajerosDisplay = viajeViewModel.descripcionPasajeros(t.pasajeroIds),
-                                descripcionConductor = viajeViewModel.descripcionConductor(t.conductorId),
+                                descripcionConductor = viajeViewModel.descripcionConductorConReputacion(
+                                    conductorId = t.conductorId,
+                                    promedioFallback = t.promedioCalificacionConductor,
+                                    totalFallback = t.totalEvaluacionesConductor
+                                ),
                                 descripcionVehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
                                 conductoresActivos = conductoresActivos,
                                 vehiculosActivos = vehiculosActivos,
@@ -966,6 +971,29 @@ private fun TarjetaGestionAdmin(
                 numeroVuelo = traslado.numeroVuelo
             )
 
+            if (traslado.estadoPagoNormalizado != null || traslado.estaEvaluado) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (traslado.estadoPagoNormalizado != null) {
+                        BadgeEstadoPago(
+                            estadoPago = traslado.estadoPagoNormalizado,
+                            numeroBoleta = traslado.numeroBoleta
+                        )
+                    }
+                    if (traslado.estaEvaluado && traslado.calificacion != null) {
+                        Text(
+                            text = "Calificado: ★ ${traslado.calificacion}/5",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+            }
+
             BloqueRutaResumen(
                 origen = origenDisplay,
                 destino = destinoDisplay,
@@ -1058,6 +1086,48 @@ private fun TarjetaGestionAdmin(
                         },
                         onVolver = { modoActivo = ModoAccionAdmin.NINGUNO }
                     )
+                }
+            }
+
+            val puedePagar = TrasladoUiRules.puedePagarWebpay(
+                rol = "ADMINISTRADOR",
+                estado = traslado.estadoSeguro,
+                estadoPago = traslado.estadoPagoNormalizado,
+                modoOffline = false
+            )
+            val puedeEvaluar = TrasladoUiRules.puedeEvaluarTraslado(
+                rol = "ADMINISTRADOR",
+                estado = traslado.estadoSeguro,
+                evaluado = traslado.estaEvaluado,
+                modoOffline = false
+            )
+
+            if (puedePagar || puedeEvaluar) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (puedePagar) {
+                        Button(
+                            onClick = onVerDetalle,
+                            enabled = !cargando,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                if (traslado.estadoPagoNormalizado == "RECHAZADO") "Reintentar Webpay"
+                                else "Pagar con Webpay"
+                            )
+                        }
+                    }
+                    if (puedeEvaluar) {
+                        OutlinedButton(
+                            onClick = onVerDetalle,
+                            enabled = !cargando,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Calificar")
+                        }
+                    }
                 }
             }
 

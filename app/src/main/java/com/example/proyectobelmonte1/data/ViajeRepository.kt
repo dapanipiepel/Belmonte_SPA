@@ -9,6 +9,8 @@ import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoTrasladoReques
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CrearTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.EditarTrasladoRequest
+import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.EvaluarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.model.EstadoViaje
@@ -241,6 +243,123 @@ class ViajeRepository(
         ) { api, clave -> api.cancelarTraslado(trasladoId, clave, request) }
     }
 
+    /**
+     * Registra la calificación del servicio y del conductor en un traslado FINALIZADO (CU-14).
+     * Endpoint: POST /api/traslados/{id}/evaluar (Cache-Control: no-store)
+     */
+    suspend fun evaluarTraslado(
+        trasladoId: Long,
+        calificacion: Int,
+        comentario: String? = null,
+        ownerUserId: Long = ownerUserIdProvider()
+    ): Resultado<EvaluacionTrasladoResponse> {
+        if (trasladoId <= 0L) {
+            return Resultado.ErrorNegocio(400, "Identificador de traslado inválido.")
+        }
+        if (calificacion !in 1..5) {
+            return Resultado.ErrorNegocio(400, "La calificación debe estar entre 1 y 5 estrellas.")
+        }
+        val comentarioLimpio = comentario?.trim()?.ifBlank { null }
+        if (comentarioLimpio != null && comentarioLimpio.length > MAX_COMENTARIO_EVALUACION_LENGTH) {
+            return Resultado.ErrorNegocio(
+                400,
+                "El comentario no puede superar los $MAX_COMENTARIO_EVALUACION_LENGTH caracteres."
+            )
+        }
+        val api = apiService ?: return Resultado.ErrorRed(
+            "Servicio no disponible. Se requiere conexión a internet para evaluar el traslado."
+        )
+
+        return try {
+            val response = api.evaluarTraslado(
+                id = trasladoId,
+                request = EvaluarTrasladoRequest(
+                    calificacion = calificacion,
+                    comentario = comentarioLimpio
+                )
+            )
+            val body = response.body()
+            if (response.isSuccessful && body != null) {
+                if (ownerUserId > 0L) {
+                    val local = viajeDao.obtenerViajePorId(ownerUserId, trasladoId)
+                    if (local != null) {
+                        viajeDao.insertarViaje(
+                            local.copy(
+                                evaluado = true,
+                                calificacion = body.calificacion,
+                                comentarioEvaluacion = body.comentario,
+                                fechaEvaluacion = body.fechaCreacion,
+                                promedioCalificacionConductor = body.promedioCalificacionConductor
+                                    ?: local.promedioCalificacionConductor,
+                                totalEvaluacionesConductor = body.totalEvaluacionesConductor
+                                    ?: local.totalEvaluacionesConductor
+                            )
+                        )
+                    }
+                    val conductorIdObjetivo = body.conductorId ?: local?.conductorId
+                    if (conductorIdObjetivo != null &&
+                        (body.promedioCalificacionConductor != null || body.totalEvaluacionesConductor != null)
+                    ) {
+                        viajeDao.actualizarReputacionConductor(
+                            ownerUserId = ownerUserId,
+                            conductorId = conductorIdObjetivo,
+                            promedio = body.promedioCalificacionConductor,
+                            total = body.totalEvaluacionesConductor
+                        )
+                    }
+                }
+                Resultado.Exito(body)
+            } else {
+                if (response.code() == 404 && ownerUserId > 0L) {
+                    viajeDao.obtenerViajePorId(ownerUserId, trasladoId)?.let { obsoleto ->
+                        viajeDao.eliminarViaje(obsoleto)
+                    }
+                }
+                val parsed = ApiErrorParser.parse(response)
+                Resultado.ErrorNegocio(
+                    response.code(),
+                    mapearErrorEvaluacion(response.code(), parsed, trasladoId)
+                )
+            }
+        } catch (_: IOException) {
+            Resultado.ErrorRed("Sin conexión a internet para enviar la calificación.")
+        } catch (e: Exception) {
+            Resultado.ErrorNegocio(500, e.localizedMessage ?: "Error inesperado al enviar la evaluación.")
+        }
+    }
+
+    private fun mapearErrorEvaluacion(code: Int, parsed: String, trasladoId: Long): String {
+        val fallback = ApiErrorParser.fallbackMessage(code)
+        val esFallback = parsed.isBlank() || parsed == fallback
+        return when (code) {
+            400 -> if (esFallback) {
+                "La calificación debe ser entre 1 y 5 estrellas y el comentario máximo $MAX_COMENTARIO_EVALUACION_LENGTH caracteres."
+            } else {
+                parsed
+            }
+            403 -> if (esFallback) {
+                "No tienes permisos para evaluar el traslado #$trasladoId."
+            } else {
+                parsed
+            }
+            404 -> if (esFallback) {
+                "El traslado #$trasladoId no existe o ya no está disponible."
+            } else {
+                parsed
+            }
+            409 -> if (esFallback) {
+                "El traslado #$trasladoId ya fue evaluado previamente o no se encuentra en estado FINALIZADO."
+            } else {
+                parsed
+            }
+            else -> parsed.ifBlank { fallback }
+        }
+    }
+
+    companion object {
+        const val MAX_COMENTARIO_EVALUACION_LENGTH = 255
+    }
+
     private suspend fun ejecutarMutacionIdempotente(
         tipoOperacion: String,
         intentKey: String,
@@ -367,6 +486,17 @@ fun TrasladoResponse.aViaje(ownerUserId: Long = 0L): Viaje {
         conductor = conductorId?.let { "Conductor #$it" },
         cantidadPasajeros = pasajerosSeguros.size.coerceAtLeast(1),
         conductorId = conductorId,
-        vehiculoId = vehiculoId
+        vehiculoId = vehiculoId,
+        estadoPago = estadoPagoNormalizado,
+        numeroBoleta = numeroBoleta,
+        fechaPago = fechaPago,
+        montoPago = montoPago?.toDouble(),
+        metodoPago = metodoPago,
+        evaluado = estaEvaluado,
+        calificacion = calificacion,
+        comentarioEvaluacion = comentarioEvaluacion,
+        fechaEvaluacion = fechaEvaluacion,
+        promedioCalificacionConductor = promedioCalificacionConductor,
+        totalEvaluacionesConductor = totalEvaluacionesConductor
     )
 }

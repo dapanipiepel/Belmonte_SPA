@@ -13,6 +13,8 @@ import com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.CancelarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
+import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayRequest
+import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CorreoPruebaResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearInvitacionRequest
@@ -26,7 +28,11 @@ import com.example.proyectobelmonte1.data.remote.dto.EmitirQrResponse
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaDetalleDto
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaRequest
 import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
+import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.EvaluarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
+import com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayRequest
+import com.example.proyectobelmonte1.data.remote.dto.IniciarWebpayResponse
 import com.example.proyectobelmonte1.data.remote.dto.InvitacionDto
 import com.example.proyectobelmonte1.data.remote.dto.LoginRequest
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
@@ -412,4 +418,27 @@ interface ApiService {
     suspend fun desregistrarDispositivo(
         @Body request: RegistrarDispositivoRequest
     ): Response<MensajeResponse>
+
+    // --- CU-13: PAGO WEBPAY INTEGRACIÓN Y BOLETA (vía :8080) ---
+
+    @Headers("Cache-Control: no-store")
+    @POST("api/pagos/webpay/iniciar")
+    suspend fun iniciarPagoWebpay(
+        @Body request: IniciarWebpayRequest
+    ): Response<IniciarWebpayResponse>
+
+    @Headers("Cache-Control: no-store")
+    @POST("api/pagos/webpay/confirmar")
+    suspend fun confirmarPagoWebpay(
+        @Body request: ConfirmarWebpayRequest
+    ): Response<ConfirmarWebpayResponse>
+
+    // --- CU-14: EVALUACIÓN DE SERVICIO Y CONDUCTOR EN TRASLADO FINALIZADO ---
+
+    @Headers("Cache-Control: no-store")
+    @POST("api/traslados/{id}/evaluar")
+    suspend fun evaluarTraslado(
+        @Path("id") id: Long,
+        @Body request: EvaluarTrasladoRequest
+    ): Response<EvaluacionTrasladoResponse>
 }

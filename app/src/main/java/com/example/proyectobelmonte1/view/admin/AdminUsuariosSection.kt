@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.sp
 import com.example.proyectobelmonte1.data.remote.dto.PersonaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.RolDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
+import com.example.proyectobelmonte1.view.components.BadgeReputacionConductor
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
@@ -309,6 +310,16 @@ private fun TarjetaUsuarioAdmin(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            if (usuario.rol.equals("CONDUCTOR", ignoreCase = true) &&
+                usuario.promedioCalificacionConductor != null &&
+                (usuario.totalEvaluacionesConductor ?: 0) > 0
+            ) {
+                BadgeReputacionConductor(
+                    promedio = usuario.promedioCalificacionConductor,
+                    totalEvaluaciones = usuario.totalEvaluacionesConductor
+                )
+            }
 
             if (esUsuarioActual) {
                 Text(

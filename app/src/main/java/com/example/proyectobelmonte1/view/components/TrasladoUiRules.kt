@@ -1,9 +1,15 @@
 package com.example.proyectobelmonte1.view.components
 
+import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
+import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
+import java.math.BigDecimal
+import java.text.DecimalFormat
+import java.text.DecimalFormatSymbols
 import java.text.Normalizer
+import java.util.Locale
 
 data class AccionesTraslado(
     val estadoNormalizado: String,
@@ -39,6 +45,11 @@ enum class FiltroEstadoTraslado(val etiqueta: String) {
     CANCELADO("Cancelados")
 }
 
+data class ReputacionConductor(
+    val promedio: Double,
+    val totalEvaluaciones: Int
+)
+
 data class DatosDetalleTrasladoResuelto(
     val origenDireccionRaw: String,
     val destinoDireccionRaw: String,
@@ -53,9 +64,21 @@ data class DatosDetalleTrasladoResuelto(
     val fechaTermino: String,
     val estado: String,
     val conductor: String,
+    val conductorId: Long? = null,
     val vehiculo: String,
     val numeroVuelo: String?,
-    val desdeCacheOffline: Boolean
+    val desdeCacheOffline: Boolean,
+    val estadoPago: String? = null,
+    val numeroBoleta: String? = null,
+    val fechaPago: String? = null,
+    val montoPago: BigDecimal? = null,
+    val metodoPago: String? = null,
+    val evaluado: Boolean = false,
+    val calificacion: Int? = null,
+    val comentarioEvaluacion: String? = null,
+    val fechaEvaluacion: String? = null,
+    val promedioCalificacionConductor: Double? = null,
+    val totalEvaluacionesConductor: Int? = null
 )
 
 object TrasladoUiRules {
@@ -407,6 +430,135 @@ object TrasladoUiRules {
     }
 
     /**
+     * Reglas CU-13: Determina si un usuario puede iniciar o reintentar un pago Webpay sobre el traslado.
+     * Solo habilitado para ADMINISTRADOR, con conexión, en traslados no CANCELADOS y cuyo pago
+     * no se encuentre ya APROBADO.
+     */
+    fun puedePagarWebpay(
+        rol: String?,
+        estado: String?,
+        estadoPago: String?,
+        modoOffline: Boolean
+    ): Boolean {
+        if (modoOffline) return false
+        if (normalizarRol(rol) != "ADMINISTRADOR") return false
+        val estNorm = normalizarEstado(estado)
+        if (estNorm == "CANCELADO") return false
+        val pagoNorm = estadoPago?.trim()?.uppercase()
+        return pagoNorm != "APROBADO"
+    }
+
+    /**
+     * Reglas CU-14: Determina si el usuario puede calificar el traslado y al conductor.
+     * Habilitado únicamente cuando el traslado está en estado FINALIZADO, no fue evaluado previamente,
+     * hay conexión y el rol es SOLICITANTE o ADMINISTRADOR (no el propio CONDUCTOR).
+     */
+    fun puedeEvaluarTraslado(
+        rol: String?,
+        estado: String?,
+        evaluado: Boolean,
+        modoOffline: Boolean
+    ): Boolean {
+        if (modoOffline || evaluado) return false
+        val rolNorm = normalizarRol(rol)
+        if (rolNorm != "SOLICITANTE" && rolNorm != "ADMINISTRADOR") return false
+        return normalizarEstado(estado) == "FINALIZADO"
+    }
+
+    fun validarMontoWebpay(raw: String?): BigDecimal? {
+        val limpio = raw?.trim()
+            ?.replace("$", "")
+            ?.replace(" ", "")
+            ?.replace(".", "")
+            ?.replace(",", ".")
+            .orEmpty()
+        if (limpio.isBlank()) return null
+        val monto = limpio.toBigDecimalOrNull() ?: return null
+        return monto.takeIf { it > BigDecimal.ZERO }
+    }
+
+    fun validarEvaluacion(calificacion: Int, comentario: String?): String? {
+        if (calificacion !in 1..5) {
+            return "Selecciona una calificación entre 1 y 5 estrellas."
+        }
+        val limpio = comentario?.trim().orEmpty()
+        if (limpio.length > 255) {
+            return "El comentario no puede superar los 255 caracteres."
+        }
+        return null
+    }
+
+    fun formatearMontoClp(monto: BigDecimal?): String {
+        if (monto == null) return "-"
+        val symbols = DecimalFormatSymbols(Locale.forLanguageTag("es-CL")).apply {
+            groupingSeparator = '.'
+            decimalSeparator = ','
+        }
+        val hasFraction = monto.stripTrailingZeros().scale() > 0
+        val pattern = if (hasFraction) "#,##0.##" else "#,##0"
+        val formatter = DecimalFormat(pattern, symbols)
+        return "$${formatter.format(monto)}"
+    }
+
+    fun formatearReputacionConductor(promedio: Double?, totalEvaluaciones: Int?): String? {
+        if (promedio == null || totalEvaluaciones == null || totalEvaluaciones <= 0) return null
+        val promedioFmt = String.format(Locale.US, "%.1f", promedio)
+        val sufijo = if (totalEvaluaciones == 1) "evaluación" else "evaluaciones"
+        return "★ $promedioFmt ($totalEvaluaciones $sufijo)"
+    }
+
+    fun aplicarPagoEnTraslado(
+        traslado: TrasladoResponse,
+        pago: ConfirmarWebpayResponse
+    ): TrasladoResponse {
+        val aprobado = pago.estaAprobado
+        return traslado.copy(
+            pagoId = pago.pagoId ?: traslado.pagoId,
+            montoPago = pago.monto ?: traslado.montoPago,
+            metodoPago = pago.metodoPagoSeguro,
+            estadoPago = pago.estadoPagoNormalizado,
+            numeroBoleta = if (aprobado) pago.numeroBoleta else null,
+            fechaPago = pago.fechaPago ?: traslado.fechaPago
+        )
+    }
+
+    fun aplicarEvaluacionEnTraslado(
+        traslado: TrasladoResponse,
+        evaluacion: EvaluacionTrasladoResponse
+    ): TrasladoResponse {
+        return traslado.copy(
+            evaluado = true,
+            evaluacionId = evaluacion.evaluacionId,
+            calificacion = evaluacion.calificacion,
+            comentarioEvaluacion = evaluacion.comentario,
+            fechaEvaluacion = evaluacion.fechaCreacion ?: traslado.fechaEvaluacion,
+            promedioCalificacionConductor = evaluacion.promedioCalificacionConductor
+                ?: traslado.promedioCalificacionConductor,
+            totalEvaluacionesConductor = evaluacion.totalEvaluacionesConductor
+                ?: traslado.totalEvaluacionesConductor
+        )
+    }
+
+    fun aplicarReputacionConductorEnLista(
+        lista: List<TrasladoResponse>,
+        conductorId: Long,
+        promedio: Double?,
+        totalEvaluaciones: Int?
+    ): List<TrasladoResponse> {
+        if (promedio == null && totalEvaluaciones == null) return lista
+        return lista.map { item ->
+            if (item.conductorId == conductorId) {
+                item.copy(
+                    promedioCalificacionConductor = promedio ?: item.promedioCalificacionConductor,
+                    totalEvaluacionesConductor = totalEvaluaciones ?: item.totalEvaluacionesConductor
+                )
+            } else {
+                item
+            }
+        }
+    }
+
+    /**
      * Resuelve los datos a mostrar en DetalleViajeScreen con precedencia estricta del traslado remoto
      * cuando está disponible, evitando que campos limpiados a null (como numeroVuelo) caigan
      * en valores antiguos de la caché local.
@@ -418,11 +570,19 @@ object TrasladoUiRules {
         descripcionPasajeros: (List<Long>?) -> String,
         descripcionConductor: (Long?) -> String,
         descripcionVehiculo: (Long?) -> String,
-        formatearFecha: (String?) -> String = { FormHelpers.formatearFechaHoraLocal(it) }
+        formatearFecha: (String?) -> String = { FormHelpers.formatearFechaHoraLocal(it) },
+        reputacionConductor: (Long?, Double?, Int?) -> ReputacionConductor? = { _, prom, tot ->
+            if (prom != null && tot != null && tot > 0) ReputacionConductor(prom, tot) else null
+        }
     ): DatosDetalleTrasladoResuelto {
         if (traslado != null) {
             val origRaw = traslado.origen?.direccionSegura?.ifBlank { null } ?: "Origen sin especificar"
             val destRaw = traslado.destino?.direccionSegura?.ifBlank { null } ?: "Destino sin especificar"
+            val rep = reputacionConductor(
+                traslado.conductorId,
+                traslado.promedioCalificacionConductor,
+                traslado.totalEvaluacionesConductor
+            )
             return DatosDetalleTrasladoResuelto(
                 origenDireccionRaw = origRaw,
                 destinoDireccionRaw = destRaw,
@@ -437,14 +597,31 @@ object TrasladoUiRules {
                 fechaTermino = formatearFecha(traslado.fechaHoraTerminoEstimado),
                 estado = normalizarEstado(traslado.estadoSeguro),
                 conductor = descripcionConductor(traslado.conductorId),
+                conductorId = traslado.conductorId,
                 vehiculo = descripcionVehiculo(traslado.vehiculoId),
                 numeroVuelo = traslado.numeroVuelo?.trim()?.ifBlank { null },
-                desdeCacheOffline = false
+                desdeCacheOffline = false,
+                estadoPago = traslado.estadoPagoNormalizado,
+                numeroBoleta = traslado.numeroBoleta?.trim()?.ifBlank { null },
+                fechaPago = traslado.fechaPago?.trim()?.ifBlank { null },
+                montoPago = traslado.montoPago,
+                metodoPago = traslado.metodoPago?.trim()?.ifBlank { null },
+                evaluado = traslado.estaEvaluado,
+                calificacion = traslado.calificacion,
+                comentarioEvaluacion = traslado.comentarioEvaluacion?.trim()?.ifBlank { null },
+                fechaEvaluacion = traslado.fechaEvaluacion?.trim()?.ifBlank { null },
+                promedioCalificacionConductor = rep?.promedio ?: traslado.promedioCalificacionConductor,
+                totalEvaluacionesConductor = rep?.totalEvaluaciones ?: traslado.totalEvaluacionesConductor
             )
         }
 
         val origLocal = viajeLocal?.origen?.ifBlank { null } ?: "Origen desconocido"
         val destLocal = viajeLocal?.destino?.ifBlank { null } ?: "Destino desconocido"
+        val repLocal = reputacionConductor(
+            viajeLocal?.conductorId,
+            viajeLocal?.promedioCalificacionConductor,
+            viajeLocal?.totalEvaluacionesConductor
+        )
         return DatosDetalleTrasladoResuelto(
             origenDireccionRaw = origLocal,
             destinoDireccionRaw = destLocal,
@@ -461,9 +638,21 @@ object TrasladoUiRules {
             conductor = viajeLocal?.conductorId?.let(descripcionConductor)
                 ?: viajeLocal?.conductor
                 ?: "Sin asignar",
+            conductorId = viajeLocal?.conductorId,
             vehiculo = viajeLocal?.vehiculoId?.let(descripcionVehiculo) ?: "Sin asignar",
             numeroVuelo = viajeLocal?.numeroVuelo?.trim()?.ifBlank { null },
-            desdeCacheOffline = viajeLocal != null
+            desdeCacheOffline = viajeLocal != null,
+            estadoPago = viajeLocal?.estadoPago?.trim()?.uppercase()?.ifBlank { null },
+            numeroBoleta = viajeLocal?.numeroBoleta?.trim()?.ifBlank { null },
+            fechaPago = viajeLocal?.fechaPago?.trim()?.ifBlank { null },
+            montoPago = viajeLocal?.montoPago?.let { BigDecimal.valueOf(it) },
+            metodoPago = viajeLocal?.metodoPago?.trim()?.ifBlank { null },
+            evaluado = viajeLocal?.evaluado == true || viajeLocal?.calificacion != null,
+            calificacion = viajeLocal?.calificacion,
+            comentarioEvaluacion = viajeLocal?.comentarioEvaluacion?.trim()?.ifBlank { null },
+            fechaEvaluacion = viajeLocal?.fechaEvaluacion?.trim()?.ifBlank { null },
+            promedioCalificacionConductor = repLocal?.promedio ?: viajeLocal?.promedioCalificacionConductor,
+            totalEvaluacionesConductor = repLocal?.totalEvaluaciones ?: viajeLocal?.totalEvaluacionesConductor
         )
     }
 }

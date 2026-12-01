@@ -2,6 +2,7 @@ package com.example.proyectobelmonte1.data.remote.dto
 
 import com.google.gson.JsonElement
 import com.google.gson.annotations.SerializedName
+import java.math.BigDecimal
 
 data class UbicacionRequestDto(
     @SerializedName("comunaId") val comunaId: Long,
@@ -41,13 +42,35 @@ data class TrasladoResponse(
     @SerializedName("fechaHoraTerminoEstimado") val fechaHoraTerminoEstimado: String? = null,
     @SerializedName("numeroVuelo") val numeroVuelo: String? = null,
     @SerializedName("pasajeroIds") val pasajeroIds: List<Long>? = null,
-    @SerializedName("estado") val estado: String? = null
+    @SerializedName("estado") val estado: String? = null,
+    @SerializedName("pagoId") val pagoId: Long? = null,
+    @SerializedName(value = "montoPago", alternate = ["monto"]) val montoPago: BigDecimal? = null,
+    @SerializedName("metodoPago") val metodoPago: String? = null,
+    @SerializedName("estadoPago") val estadoPago: String? = null,
+    @SerializedName("numeroBoleta") val numeroBoleta: String? = null,
+    @SerializedName("fechaPago") val fechaPago: String? = null,
+    @SerializedName("evaluado") val evaluado: Boolean? = null,
+    @SerializedName("evaluacionId") val evaluacionId: Long? = null,
+    @SerializedName("calificacion") val calificacion: Int? = null,
+    @SerializedName(value = "comentarioEvaluacion", alternate = ["comentario"]) val comentarioEvaluacion: String? = null,
+    @SerializedName(value = "fechaEvaluacion", alternate = ["fechaCreacionEvaluacion"]) val fechaEvaluacion: String? = null,
+    @SerializedName("promedioCalificacionConductor") val promedioCalificacionConductor: Double? = null,
+    @SerializedName("totalEvaluacionesConductor") val totalEvaluacionesConductor: Int? = null
 ) {
     val estadoSeguro: String
         get() = estado ?: "PENDIENTE"
 
     val pasajerosSeguros: List<Long>
         get() = pasajeroIds ?: emptyList()
+
+    val estadoPagoNormalizado: String?
+        get() = estadoPago?.trim()?.uppercase()?.ifBlank { null }
+
+    val pagoAprobado: Boolean
+        get() = estadoPagoNormalizado == "APROBADO"
+
+    val estaEvaluado: Boolean
+        get() = evaluado == true || evaluacionId != null || calificacion != null
 
     val resumenPasajeros: String
         get() {

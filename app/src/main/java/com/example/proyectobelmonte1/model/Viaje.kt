@@ -23,5 +23,18 @@ data class Viaje(
     val conductor: String? = null,
     val cantidadPasajeros: Int = 1,
     val conductorId: Long? = null,
-    val vehiculoId: Long? = null
+    val vehiculoId: Long? = null,
+    // Resumen no sensible del pago (nunca persistir token transitorio de Webpay)
+    val estadoPago: String? = null,
+    val numeroBoleta: String? = null,
+    val fechaPago: String? = null,
+    val montoPago: Double? = null,
+    val metodoPago: String? = null,
+    // Resumen de evaluación del traslado y métricas del conductor
+    val evaluado: Boolean = false,
+    val calificacion: Int? = null,
+    val comentarioEvaluacion: String? = null,
+    val fechaEvaluacion: String? = null,
+    val promedioCalificacionConductor: Double? = null,
+    val totalEvaluacionesConductor: Int? = null
 )
