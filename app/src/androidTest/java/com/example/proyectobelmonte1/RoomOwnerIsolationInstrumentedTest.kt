@@ -96,8 +96,8 @@ class RoomOwnerIsolationInstrumentedTest {
         db.openHelper.writableDatabase.execSQL(
             """
             INSERT INTO viajes (
-                id, ownerUserId, pasajero, fecha, hora, origen, destino, estado, cantidadPasajeros
-            ) VALUES (99, 101, 'Pasajero Futuro', '2026-11-29', '10:00', 'Origen', 'Destino', 'NUEVO_ESTADO_API', 1)
+                id, ownerUserId, pasajero, fecha, hora, origen, destino, estado, cantidadPasajeros, evaluado
+            ) VALUES (99, 101, 'Pasajero Futuro', '2026-11-29', '10:00', 'Origen', 'Destino', 'NUEVO_ESTADO_API', 1, 0)
             """.trimIndent()
         )
 

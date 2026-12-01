@@ -142,7 +142,7 @@ fun AdministradorScreen(
     }
 
     val listaRemota = viajeViewModel.traslados
-    val usandoOffline = listaRemota.isEmpty() && viajeViewModel.viajesLocales.isNotEmpty()
+    val usandoOffline = !viajeViewModel.cargando && listaRemota.isEmpty() && viajeViewModel.viajesLocales.isNotEmpty()
     val conteosFiltros = remember(listaRemota, viajeViewModel.viajesLocales, usandoOffline) {
         if (!usandoOffline) {
             TrasladoUiRules.contarPorFiltroRemoto(listaRemota, filtrosDisponibles, "ADMINISTRADOR")

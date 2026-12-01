@@ -138,9 +138,7 @@ class AdminUsuariosViewModel(
     }
 
     fun sincronizarModoOffline(offlineExterno: Boolean) {
-        if (offlineExterno) {
-            modoOffline = true
-        }
+        modoOffline = offlineExterno
     }
 
     fun limpiarMensaje() {

@@ -515,7 +515,10 @@ fun DetalleViajeScreen(
                             trasladoId = viajeId,
                             monto = monto,
                             onUrlLista = { url ->
-                                val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url)
+                                val token = viajeViewModel.pagoWebpayPendiente
+                                    ?.takeIf { it.trasladoId == viajeId }
+                                    ?.token
+                                val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url, token)
                                 if (apertura.isSuccess) {
                                     viajeViewModel.marcarWebpayNavegadorAbierto(viajeId)
                                 } else {
@@ -526,7 +529,10 @@ fun DetalleViajeScreen(
                         )
                     },
                     onAbrirWebpayNuevamente = { url ->
-                        val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url)
+                        val token = viajeViewModel.pagoWebpayPendiente
+                            ?.takeIf { it.trasladoId == viajeId }
+                            ?.token
+                        val apertura = WebpayBrowserLauncher.abrirUrlWebpay(context, url, token)
                         if (apertura.isSuccess) {
                             viajeViewModel.marcarWebpayNavegadorAbierto(viajeId)
                         } else {

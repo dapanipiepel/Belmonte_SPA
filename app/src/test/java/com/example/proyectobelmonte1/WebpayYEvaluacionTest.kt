@@ -535,11 +535,35 @@ class WebpayYEvaluacionTest {
         assertEquals(5, viaje.calificacion)
         assertEquals(4.9, viaje.promedioCalificacionConductor ?: 0.0, 0.001)
 
-        // Validación segura de URL Webpay
+        // Validación segura de URL Webpay y construcción de URL de checkout con token_ws
         assertNotNull(WebpayBrowserLauncher.validarUrlWebpay("https://webpay3gint.transbank.cl/init", isDebug = false))
         assertNull(WebpayBrowserLauncher.validarUrlWebpay("http://10.0.2.2:8080/webpay", isDebug = false))
         assertNotNull(WebpayBrowserLauncher.validarUrlWebpay("http://10.0.2.2:8080/webpay", isDebug = true))
         assertNull(WebpayBrowserLauncher.validarUrlWebpay("javascript:alert(1)", isDebug = true))
+
+        assertEquals(
+            "https://webpay3gint.transbank.cl/webpayserver/initTransaction?token_ws=abc123",
+            WebpayBrowserLauncher.construirUrlCheckoutWebpay(
+                rawUrl = "https://webpay3gint.transbank.cl/webpayserver/initTransaction",
+                token = "abc123",
+                isDebug = false
+            )
+        )
+        assertEquals(
+            "https://webpay3gint.transbank.cl/webpayserver/initTransaction?token_ws=existente",
+            WebpayBrowserLauncher.construirUrlCheckoutWebpay(
+                rawUrl = "https://webpay3gint.transbank.cl/webpayserver/initTransaction?token_ws=existente",
+                token = "nuevo",
+                isDebug = false
+            )
+        )
+        assertNull(
+            WebpayBrowserLauncher.construirUrlCheckoutWebpay(
+                rawUrl = "javascript:alert(1)",
+                token = "abc123",
+                isDebug = true
+            )
+        )
     }
 
     private fun viajeDemo(
