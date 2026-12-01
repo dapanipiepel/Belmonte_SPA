@@ -199,6 +199,71 @@ class IdempotencyAndRepositoryTest {
     }
 
     @Test
+    fun vehiculoRepositoryPermiteAltaConCatalogosNuevosYCatalogosVacios() = runBlocking {
+        var requestCapturado: VehiculoRequest? = null
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerTiposVehiculo(): Response<List<TipoVehiculoDto>> =
+                Response.success(emptyList())
+
+            override suspend fun obtenerMarcasVehiculo(): Response<List<MarcaVehiculoDto>> =
+                Response.success(emptyList())
+
+            override suspend fun obtenerModelosVehiculo(): Response<List<ModeloVehiculoDto>> =
+                Response.success(emptyList())
+
+            override suspend fun crearVehiculo(request: VehiculoRequest): Response<VehiculoResponse> {
+                requestCapturado = request
+                return Response.success(
+                    201,
+                    VehiculoResponse(
+                        id = 1L,
+                        tipoId = 1L,
+                        tipo = request.tipo,
+                        marcaId = 1L,
+                        marca = request.marca,
+                        modeloId = 1L,
+                        modelo = request.modelo,
+                        patente = request.patente,
+                        anio = request.anio,
+                        color = request.color,
+                        capacidadPasajeros = request.capacidadPasajeros,
+                        activo = request.activo ?: true
+                    )
+                )
+            }
+        }
+
+        val repo = VehiculoRepository(api, IdempotencyKeyStore { "clave-veh-2" }, gson)
+        assertEquals(emptyList<TipoVehiculoDto>(), (repo.obtenerTipos() as Resultado.Exito).datos)
+        assertEquals(emptyList<MarcaVehiculoDto>(), (repo.obtenerMarcas() as Resultado.Exito).datos)
+        assertEquals(emptyList<ModeloVehiculoDto>(), (repo.obtenerModelos() as Resultado.Exito).datos)
+
+        val req = VehiculoRequest(
+            tipo = "Minibús Ejecutivo",
+            marca = "Toyota",
+            modelo = "Hiace GL",
+            patente = "ABCD12",
+            anio = 2025,
+            color = "Blanco",
+            capacidadPasajeros = 12,
+            activo = true
+        )
+        val res = repo.crearVehiculo(req)
+        assertTrue(res is Resultado.Exito)
+        val creado = (res as Resultado.Exito).datos
+        assertEquals("Minibús Ejecutivo", creado.tipo)
+        assertEquals("Toyota", creado.marca)
+        assertEquals("Hiace GL", creado.modelo)
+        assertEquals("ABCD12", creado.patente)
+        assertEquals(null, requestCapturado?.tipoId)
+        assertEquals(null, requestCapturado?.marcaId)
+        assertEquals(null, requestCapturado?.modeloId)
+        assertEquals("Minibús Ejecutivo", requestCapturado?.tipo)
+        assertEquals("Toyota", requestCapturado?.marca)
+        assertEquals("Hiace GL", requestCapturado?.modelo)
+    }
+
+    @Test
     fun catalogoRepositoryCargaPaisesTiposDocumentoFiltraConductoresYCreaPasajeroConIdempotencia() = runBlocking {
         val clavesEnviadas = mutableListOf<String>()
         val api = object : BaseFakeApiService() {

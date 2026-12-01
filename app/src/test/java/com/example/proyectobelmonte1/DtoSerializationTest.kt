@@ -149,6 +149,41 @@ class DtoSerializationTest {
         assertTrue(reqVeh.contains("\"modeloId\":5"))
         assertTrue(reqVeh.contains("\"anio\":2024"))
 
+        val reqVehTextoLibre = gson.toJson(
+            VehiculoRequest(
+                tipo = "Minibús Ejecutivo",
+                marca = "Toyota",
+                modelo = "Hiace GL",
+                patente = "EFGH34",
+                anio = 2025,
+                color = "Blanco",
+                capacidadPasajeros = 12,
+                activo = true
+            )
+        )
+        assertTrue(reqVehTextoLibre.contains("\"tipo\":\"Minibús Ejecutivo\""))
+        assertTrue(reqVehTextoLibre.contains("\"marca\":\"Toyota\""))
+        assertTrue(reqVehTextoLibre.contains("\"modelo\":\"Hiace GL\""))
+        assertTrue(!reqVehTextoLibre.contains("\"tipoId\""))
+        assertTrue(!reqVehTextoLibre.contains("\"marcaId\""))
+        assertTrue(!reqVehTextoLibre.contains("\"modeloId\""))
+
+        val reqVehMixto = gson.toJson(
+            VehiculoRequest(
+                tipoId = 1L,
+                marcaId = 2L,
+                modelo = "Coaster",
+                patente = "IJKL56",
+                anio = 2025,
+                capacidadPasajeros = 24,
+                activo = true
+            )
+        )
+        assertTrue(reqVehMixto.contains("\"tipoId\":1"))
+        assertTrue(reqVehMixto.contains("\"marcaId\":2"))
+        assertTrue(reqVehMixto.contains("\"modelo\":\"Coaster\""))
+        assertTrue(!reqVehMixto.contains("\"modeloId\""))
+
         val op = gson.fromJson("""{"estado":"COMPLETADA","codigo":201,"resultado":{"id":99}}""", OperacionEstadoResponse::class.java)
         assertEquals("COMPLETADA", op.estado)
         assertEquals(201, op.codigo)

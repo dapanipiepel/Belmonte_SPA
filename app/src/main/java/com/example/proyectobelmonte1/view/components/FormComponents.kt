@@ -31,9 +31,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
+import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
+import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import java.text.Normalizer
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -43,10 +47,17 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 object FormHelpers {
 
     const val MAX_NUMERO_VUELO_LENGTH = 30
+    const val MAX_TIPO_VEHICULO_LENGTH = 100
+    const val MAX_MARCA_VEHICULO_LENGTH = 50
+    const val MAX_MODELO_VEHICULO_LENGTH = 50
+
+    private val whitespaceRegex = Regex("\\s+")
+    private val diacriticsRegex = Regex("\\p{M}+")
 
     private val fechaDisplayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
     private val horaDisplayFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -191,6 +202,142 @@ object FormHelpers {
     ): List<ModeloVehiculoDto> =
         if (marcaId == null) modelos else modelos.filter { it.marcaId == marcaId }
 
+    fun normalizarTextoCatalogo(valor: String?): String =
+        valor?.trim()?.replace(whitespaceRegex, " ").orEmpty()
+
+    private fun normalizarParaBusqueda(valor: String?): String {
+        val limpio = normalizarTextoCatalogo(valor)
+        if (limpio.isEmpty()) return ""
+        val sinAcentos = Normalizer.normalize(limpio, Normalizer.Form.NFD)
+            .replace(diacriticsRegex, "")
+        return sinAcentos.lowercase(Locale.ROOT)
+    }
+
+    fun etiquetaTipoVehiculo(tipo: TipoVehiculoDto): String =
+        normalizarTextoCatalogo(tipo.descripcion).ifBlank {
+            normalizarTextoCatalogo(tipo.codigo).ifBlank { "Tipo #${tipo.id}" }
+        }
+
+    fun etiquetaSugerenciaTipoVehiculo(tipo: TipoVehiculoDto): String {
+        val desc = normalizarTextoCatalogo(tipo.descripcion)
+        val cod = normalizarTextoCatalogo(tipo.codigo)
+        return when {
+            desc.isNotBlank() && cod.isNotBlank() && !desc.equals(cod, ignoreCase = true) ->
+                "$desc ($cod)"
+            desc.isNotBlank() -> desc
+            cod.isNotBlank() -> cod
+            else -> "Tipo #${tipo.id}"
+        }
+    }
+
+    fun <T> filtrarSugerenciasTexto(
+        sugerencias: List<T>,
+        consulta: String,
+        textoPrincipal: (T) -> String,
+        textoExtra: (T) -> String? = { null }
+    ): List<T> {
+        val q = normalizarParaBusqueda(consulta)
+        if (q.isEmpty()) return sugerencias
+        return sugerencias.filter { item ->
+            normalizarParaBusqueda(textoPrincipal(item)).contains(q) ||
+                normalizarParaBusqueda(textoExtra(item)).contains(q)
+        }
+    }
+
+    /**
+     * Filtra sugerencias de modelos respetando la marca escrita cuando existe coincidencia,
+     * pero permitiendo escribir o elegir modelos incluso si la marca aún está vacía o es nueva.
+     */
+    fun sugerenciasModelosVehiculo(
+        modelos: List<ModeloVehiculoDto>,
+        marcas: List<MarcaVehiculoDto>,
+        marcaTexto: String,
+        modeloTexto: String
+    ): List<ModeloVehiculoDto> {
+        val marcaNorm = normalizarTextoCatalogo(marcaTexto)
+        val candidatos = if (marcaNorm.isEmpty()) {
+            modelos
+        } else {
+            val marcaExacta = marcas.firstOrNull {
+                normalizarTextoCatalogo(it.nombre).equals(marcaNorm, ignoreCase = true)
+            }
+            if (marcaExacta != null) {
+                modelos.filter { it.marcaId == marcaExacta.id }
+            } else {
+                val marcasCoincidentesIds = filtrarSugerenciasTexto(
+                    sugerencias = marcas,
+                    consulta = marcaNorm,
+                    textoPrincipal = { it.nombre.orEmpty() }
+                ).mapTo(mutableSetOf()) { it.id }
+
+                if (marcasCoincidentesIds.isNotEmpty()) {
+                    modelos.filter { it.marcaId in marcasCoincidentesIds }
+                } else {
+                    emptyList()
+                }
+            }
+        }
+
+        return filtrarSugerenciasTexto(
+            sugerencias = candidatos,
+            consulta = modeloTexto,
+            textoPrincipal = { it.nombre.orEmpty() }
+        )
+    }
+
+    /**
+     * Construye el payload de [VehiculoRequest] alineado al contrato de vehiculos-service:
+     * referencia por ID cuando el texto coincide con un catálogo existente y envía texto libre
+     * (tipo / marca / modelo) para creación/resolución automática cuando es un valor nuevo.
+     */
+    fun construirVehiculoRequest(
+        tipoTexto: String,
+        marcaTexto: String,
+        modeloTexto: String,
+        tiposDisponibles: List<TipoVehiculoDto>,
+        marcasDisponibles: List<MarcaVehiculoDto>,
+        modelosDisponibles: List<ModeloVehiculoDto>,
+        patente: String,
+        anio: Int,
+        color: String?,
+        capacidadPasajeros: Int,
+        activo: Boolean
+    ): VehiculoRequest {
+        val tipoNorm = normalizarTextoCatalogo(tipoTexto)
+        val marcaNorm = normalizarTextoCatalogo(marcaTexto)
+        val modeloNorm = normalizarTextoCatalogo(modeloTexto)
+
+        val tipoExistente = tiposDisponibles.firstOrNull { t ->
+            normalizarTextoCatalogo(t.descripcion).equals(tipoNorm, ignoreCase = true) ||
+                (!t.codigo.isNullOrBlank() && normalizarTextoCatalogo(t.codigo).equals(tipoNorm, ignoreCase = true))
+        }
+        val marcaExistente = marcasDisponibles.firstOrNull { m ->
+            normalizarTextoCatalogo(m.nombre).equals(marcaNorm, ignoreCase = true)
+        }
+        val modeloExistente = if (marcaExistente != null) {
+            modelosDisponibles.firstOrNull { mo ->
+                mo.marcaId == marcaExistente.id &&
+                    normalizarTextoCatalogo(mo.nombre).equals(modeloNorm, ignoreCase = true)
+            }
+        } else {
+            null
+        }
+
+        return VehiculoRequest(
+            tipoId = tipoExistente?.id,
+            tipo = if (tipoExistente == null) tipoNorm else null,
+            marcaId = marcaExistente?.id,
+            marca = if (marcaExistente == null) marcaNorm else null,
+            modeloId = modeloExistente?.id,
+            modelo = if (modeloExistente == null) modeloNorm else null,
+            patente = patente.trim().uppercase(Locale.ROOT),
+            anio = anio,
+            color = normalizarTextoCatalogo(color).ifBlank { null },
+            capacidadPasajeros = capacidadPasajeros,
+            activo = activo
+        )
+    }
+
     fun etiquetaConductor(conductor: ConductorDto): String {
         val nombre = conductor.nombreCompleto?.trim()?.ifBlank { null }
             ?: "Conductor"
@@ -308,6 +455,83 @@ fun <T> SelectorDropdown(
                         onSelect(item)
                         expanded = false
                     }
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun <T> CampoTextoConSugerencias(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    suggestions: List<T>,
+    suggestionLabel: (T) -> String,
+    onSelectSuggestion: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "",
+    supportingText: String? = null,
+    maxLength: Int = 100,
+    enabled: Boolean = true
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val showMenu = expanded && enabled && suggestions.isNotEmpty()
+
+    ExposedDropdownMenuBox(
+        expanded = showMenu,
+        onExpandedChange = { shouldExpand ->
+            expanded = enabled && suggestions.isNotEmpty() && shouldExpand
+        },
+        modifier = modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = { nuevo ->
+                onValueChange(nuevo.take(maxLength))
+                expanded = true
+            },
+            enabled = enabled,
+            readOnly = false,
+            label = { Text(label) },
+            placeholder = if (placeholder.isNotBlank()) {
+                { Text(placeholder) }
+            } else {
+                null
+            },
+            supportingText = if (!supportingText.isNullOrBlank()) {
+                { Text(supportingText) }
+            } else {
+                null
+            },
+            trailingIcon = if (suggestions.isNotEmpty()) {
+                { ExposedDropdownMenuDefaults.TrailingIcon(expanded = showMenu) }
+            } else {
+                null
+            },
+            colors = ExposedDropdownMenuDefaults.outlinedTextFieldColors(),
+            modifier = Modifier
+                .menuAnchor(
+                    type = ExposedDropdownMenuAnchorType.PrimaryEditable,
+                    enabled = enabled
+                )
+                .fillMaxWidth(),
+            singleLine = true
+        )
+
+        ExposedDropdownMenu(
+            expanded = showMenu,
+            onDismissRequest = { expanded = false }
+        ) {
+            suggestions.forEach { item ->
+                DropdownMenuItem(
+                    text = { Text(suggestionLabel(item)) },
+                    onClick = {
+                        onSelectSuggestion(item)
+                        expanded = false
+                    },
+                    contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
                 )
             }
         }

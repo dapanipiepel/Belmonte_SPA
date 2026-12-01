@@ -9,6 +9,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.proyectobelmonte1.ui.theme.ProyectoBelmonte1Theme
+import com.example.proyectobelmonte1.view.DialogoAltaVehiculo
 import com.example.proyectobelmonte1.view.TarjetaViajeConductor
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
@@ -103,5 +104,49 @@ class ComposeOfflineAndErrorUiTest {
         composeRule.onNodeWithText("Confirmar").assertIsEnabled().performClick()
 
         assertTrue(motivoConfirmado == "Cambio de itinerario de vuelo")
+    }
+
+    @Test
+    fun dialogoAltaVehiculoSinCatalogosNoSeBloqueaYPermiteIngresoLibre() {
+        var capturadoTipo = ""
+        var capturadoMarca = ""
+        var capturadoModelo = ""
+        var capturadaPatente = ""
+
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                DialogoAltaVehiculo(
+                    tipos = emptyList(),
+                    marcas = emptyList(),
+                    modelos = emptyList(),
+                    cargando = false,
+                    cargandoSugerencias = false,
+                    errorSugerencias = "Sin conexión al cargar tipos de vehículo.",
+                    onDismiss = {},
+                    onCrear = { tipo, marca, modelo, patente, _, _, _, _, _ ->
+                        capturadoTipo = tipo
+                        capturadoMarca = marca
+                        capturadoModelo = modelo
+                        capturadaPatente = patente
+                    }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cargando tipos...").assertDoesNotExist()
+        composeRule.onNodeWithText("Cargando marcas...").assertDoesNotExist()
+        composeRule.onNodeWithText("Selecciona una marca primero").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Modelo").assertIsEnabled().performTextInput("Hiace GL")
+        composeRule.onNodeWithText("Marca").assertIsEnabled().performTextInput("Toyota")
+        composeRule.onNodeWithText("Tipo de vehículo").assertIsEnabled().performTextInput("Minibús Ejecutivo")
+        composeRule.onNodeWithText("Patente (ej.: ABCD12)").performTextInput("abcd12")
+
+        composeRule.onNodeWithText("Registrar").assertIsEnabled().performClick()
+
+        assertEquals("Minibús Ejecutivo", capturadoTipo)
+        assertEquals("Toyota", capturadoMarca)
+        assertEquals("Hiace GL", capturadoModelo)
+        assertEquals("ABCD12", capturadaPatente)
     }
 }

@@ -10,6 +10,7 @@ import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
 class VehiculoRepository(
@@ -26,6 +27,8 @@ class VehiculoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión a internet al cargar vehículos.")
         } catch (e: Exception) {
@@ -41,6 +44,8 @@ class VehiculoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Error de red al crear vehículo.")
         } catch (e: Exception) {
@@ -133,6 +138,8 @@ class VehiculoRepository(
             val resp = apiService.obtenerTiposVehiculo()
             if (resp.isSuccessful) Resultado.Exito(resp.body() ?: emptyList())
             else Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar tipos de vehículo.")
         } catch (e: Exception) {
@@ -145,6 +152,8 @@ class VehiculoRepository(
             val resp = apiService.obtenerMarcasVehiculo()
             if (resp.isSuccessful) Resultado.Exito(resp.body() ?: emptyList())
             else Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar marcas.")
         } catch (e: Exception) {
@@ -153,8 +162,8 @@ class VehiculoRepository(
     }
 
     /**
-     * GET /api/vehiculos/catalogos/modelos no soporta filtro ?marcaId en el backend:
-     * se filtra en cliente si se especifica [marcaId].
+     * Obtiene los modelos de vehículos registrados. Permite filtrar opcionalmente por [marcaId]
+     * en cliente para mantener sugerencias instantáneas sin peticiones extra por pulsación.
      */
     suspend fun obtenerModelos(marcaId: Long? = null): Resultado<List<ModeloVehiculoDto>> {
         return try {
@@ -166,6 +175,8 @@ class VehiculoRepository(
             } else {
                 Resultado.ErrorNegocio(resp.code(), ApiErrorParser.parse(resp))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar modelos.")
         } catch (e: Exception) {

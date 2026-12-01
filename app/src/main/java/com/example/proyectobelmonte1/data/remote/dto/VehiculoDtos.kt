@@ -18,14 +18,42 @@ data class VehiculoResponse(
 )
 
 data class VehiculoRequest(
-    @SerializedName("tipoId") val tipoId: Long,
-    @SerializedName("modeloId") val modeloId: Long,
+    @SerializedName("tipoId") val tipoId: Long? = null,
+    @SerializedName("tipo") val tipo: String? = null,
+    @SerializedName("tipoCodigo") val tipoCodigo: String? = null,
+    @SerializedName("marcaId") val marcaId: Long? = null,
+    @SerializedName("marca") val marca: String? = null,
+    @SerializedName("modeloId") val modeloId: Long? = null,
+    @SerializedName("modelo") val modelo: String? = null,
     @SerializedName("patente") val patente: String,
     @SerializedName("anio") val anio: Int,
     @SerializedName("color") val color: String? = null,
     @SerializedName("capacidadPasajeros") val capacidadPasajeros: Int,
     @SerializedName("activo") val activo: Boolean? = null
-)
+) {
+    constructor(
+        tipoId: Long,
+        modeloId: Long,
+        patente: String,
+        anio: Int,
+        color: String? = null,
+        capacidadPasajeros: Int,
+        activo: Boolean? = null
+    ) : this(
+        tipoId = tipoId,
+        tipo = null,
+        tipoCodigo = null,
+        marcaId = null,
+        marca = null,
+        modeloId = modeloId,
+        modelo = null,
+        patente = patente,
+        anio = anio,
+        color = color,
+        capacidadPasajeros = capacidadPasajeros,
+        activo = activo
+    )
+}
 
 data class CambiarEstadoRequest(
     @SerializedName("activo") val activo: Boolean

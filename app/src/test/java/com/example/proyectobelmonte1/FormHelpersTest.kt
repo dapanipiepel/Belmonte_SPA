@@ -1,7 +1,9 @@
 package com.example.proyectobelmonte1
 
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
+import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.UserSession
@@ -202,5 +204,136 @@ class FormHelpersTest {
         val expirada = vigente.copy(expiresAtEpochMillis = ahora - 1_000L)
         assertTrue(expirada.estaExpirada(ahora))
         assertTrue(expirada.necesitaRenovacion(ahora))
+    }
+
+    @Test
+    fun construyeVehiculoRequestConTextoLibreYCatalogosExistentes() {
+        val tipos = listOf(TipoVehiculoDto(1L, "MINIBUS", "Minibús Ejecutivo"))
+        val marcas = listOf(MarcaVehiculoDto(10L, "Toyota"))
+        val modelos = listOf(ModeloVehiculoDto(100L, 10L, "Hiace GL"))
+
+        // 1. Demo en blanco: sin catálogos previos -> envía texto libre normalizado
+        val reqNuevo = FormHelpers.construirVehiculoRequest(
+            tipoTexto = "  Minibús   Ejecutivo ",
+            marcaTexto = "  Toyota ",
+            modeloTexto = " Hiace  GL ",
+            tiposDisponibles = emptyList(),
+            marcasDisponibles = emptyList(),
+            modelosDisponibles = emptyList(),
+            patente = " abcd12 ",
+            anio = 2025,
+            color = "  Blanco  ",
+            capacidadPasajeros = 12,
+            activo = true
+        )
+        assertNull(reqNuevo.tipoId)
+        assertEquals("Minibús Ejecutivo", reqNuevo.tipo)
+        assertNull(reqNuevo.marcaId)
+        assertEquals("Toyota", reqNuevo.marca)
+        assertNull(reqNuevo.modeloId)
+        assertEquals("Hiace GL", reqNuevo.modelo)
+        assertEquals("ABCD12", reqNuevo.patente)
+        assertEquals("Blanco", reqNuevo.color)
+
+        // 2. Coincidencia exacta normalizada -> referencia por IDs
+        val reqExistente = FormHelpers.construirVehiculoRequest(
+            tipoTexto = "minibús ejecutivo",
+            marcaTexto = "TOYOTA",
+            modeloTexto = "hiace gl",
+            tiposDisponibles = tipos,
+            marcasDisponibles = marcas,
+            modelosDisponibles = modelos,
+            patente = "EFGH34",
+            anio = 2026,
+            color = "   ",
+            capacidadPasajeros = 14,
+            activo = true
+        )
+        assertEquals(1L, reqExistente.tipoId)
+        assertNull(reqExistente.tipo)
+        assertEquals(10L, reqExistente.marcaId)
+        assertNull(reqExistente.marca)
+        assertEquals(100L, reqExistente.modeloId)
+        assertNull(reqExistente.modelo)
+        assertNull(reqExistente.color)
+
+        // 3. Marca existente con modelo nuevo -> marcaId + modelo texto
+        val reqModeloNuevo = FormHelpers.construirVehiculoRequest(
+            tipoTexto = "MINIBUS",
+            marcaTexto = "Toyota",
+            modeloTexto = "Coaster",
+            tiposDisponibles = tipos,
+            marcasDisponibles = marcas,
+            modelosDisponibles = modelos,
+            patente = "IJKL56",
+            anio = 2025,
+            color = null,
+            capacidadPasajeros = 24,
+            activo = true
+        )
+        assertEquals(1L, reqModeloNuevo.tipoId)
+        assertEquals(10L, reqModeloNuevo.marcaId)
+        assertNull(reqModeloNuevo.modeloId)
+        assertEquals("Coaster", reqModeloNuevo.modelo)
+
+        // 4. Marca nueva con nombre de modelo igual a otra marca -> no reutiliza modeloId ajeno
+        val reqMarcaNueva = FormHelpers.construirVehiculoRequest(
+            tipoTexto = "Van",
+            marcaTexto = "Hyundai",
+            modeloTexto = "Hiace GL",
+            tiposDisponibles = tipos,
+            marcasDisponibles = marcas,
+            modelosDisponibles = modelos,
+            patente = "MNOP78",
+            anio = 2025,
+            color = "Gris",
+            capacidadPasajeros = 9,
+            activo = false
+        )
+        assertNull(reqMarcaNueva.tipoId)
+        assertEquals("Van", reqMarcaNueva.tipo)
+        assertNull(reqMarcaNueva.marcaId)
+        assertEquals("Hyundai", reqMarcaNueva.marca)
+        assertNull(reqMarcaNueva.modeloId)
+        assertEquals("Hiace GL", reqMarcaNueva.modelo)
+        assertEquals(false, reqMarcaNueva.activo)
+    }
+
+    @Test
+    fun filtraSugerenciasTextoYModelosSinBloquearCuandoMarcaEstaVaciaONueva() {
+        val tipos = listOf(
+            TipoVehiculoDto(1L, "MINIBUS", "Minibús Ejecutivo"),
+            TipoVehiculoDto(2L, "SEDAN", "Sedán")
+        )
+        val marcas = listOf(
+            MarcaVehiculoDto(10L, "Toyota"),
+            MarcaVehiculoDto(20L, "Mercedes-Benz")
+        )
+        val modelos = listOf(
+            ModeloVehiculoDto(1L, 10L, "Hiace"),
+            ModeloVehiculoDto(2L, 10L, "Coaster"),
+            ModeloVehiculoDto(3L, 20L, "Sprinter")
+        )
+
+        // Filtrado insensible a mayúsculas y tildes
+        val filtradosSinTilde = FormHelpers.filtrarSugerenciasTexto(
+            sugerencias = tipos,
+            consulta = "minibus",
+            textoPrincipal = { FormHelpers.etiquetaTipoVehiculo(it) },
+            textoExtra = { it.codigo }
+        )
+        assertEquals(listOf(1L), filtradosSinTilde.map { it.id })
+
+        // Sin marca escrita -> devuelve todos los modelos disponibles (no bloquea)
+        val sinMarca = FormHelpers.sugerenciasModelosVehiculo(modelos, marcas, "", "")
+        assertEquals(listOf(1L, 2L, 3L), sinMarca.map { it.id })
+
+        // Con marca existente -> filtra modelos de esa marca
+        val marcaToyota = FormHelpers.sugerenciasModelosVehiculo(modelos, marcas, "Toyota", "hi")
+        assertEquals(listOf(1L), marcaToyota.map { it.id })
+
+        // Con marca nueva -> sin sugerencias cruzadas de otra marca, permitiendo escribir libremente
+        val marcaNueva = FormHelpers.sugerenciasModelosVehiculo(modelos, marcas, "BYD", "Dolphin")
+        assertTrue(marcaNueva.isEmpty())
     }
 }

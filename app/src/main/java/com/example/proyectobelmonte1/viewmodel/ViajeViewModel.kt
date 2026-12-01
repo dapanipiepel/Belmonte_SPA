@@ -31,7 +31,6 @@ import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
-import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.di.AppContainer
@@ -39,9 +38,12 @@ import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.model.AvisoNotificacion
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
+import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.ReputacionConductor
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
 
@@ -127,6 +129,15 @@ class ViajeViewModel(
 
     var modelosVehiculo by mutableStateOf<List<ModeloVehiculoDto>>(emptyList())
         private set
+
+    var cargandoCatalogosVehiculo by mutableStateOf(false)
+        private set
+
+    var errorCatalogosVehiculo by mutableStateOf<String?>(null)
+        private set
+
+    private var catalogosVehiculoJob: Job? = null
+    private var catalogosVehiculoSeq: Long = 0L
 
     var conductoresActivos by mutableStateOf<List<ConductorDto>>(emptyList())
         private set
@@ -417,9 +428,14 @@ class ViajeViewModel(
         empresas = emptyList()
         paises = emptyList()
         tiposDocumento = emptyList()
+        catalogosVehiculoJob?.cancel()
+        catalogosVehiculoJob = null
+        catalogosVehiculoSeq++
         tiposVehiculo = emptyList()
         marcasVehiculo = emptyList()
         modelosVehiculo = emptyList()
+        cargandoCatalogosVehiculo = false
+        errorCatalogosVehiculo = null
         conductoresActivos = emptyList()
         pasajerosEncontrados = emptyList()
         pasajerosConocidos = emptyMap()
@@ -753,28 +769,57 @@ class ViajeViewModel(
     }
 
     fun cargarCatalogosVehiculos() {
-        viewModelScope.launch {
-            val repo = vehiculoRepository ?: return@launch
-            when (val res = repo.obtenerTipos()) {
-                is Resultado.Exito -> tiposVehiculo = res.datos
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
-            }
-            when (val res = repo.obtenerMarcas()) {
-                is Resultado.Exito -> marcasVehiculo = res.datos
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
-            }
-            when (val res = repo.obtenerModelos()) {
-                is Resultado.Exito -> modelosVehiculo = res.datos
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+        val repo = vehiculoRepository ?: run {
+            cargandoCatalogosVehiculo = false
+            return
+        }
+        catalogosVehiculoJob?.cancel()
+        val seq = ++catalogosVehiculoSeq
+        cargandoCatalogosVehiculo = true
+        errorCatalogosVehiculo = null
+        catalogosVehiculoJob = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    val tiposDeferred = async { repo.obtenerTipos() }
+                    val marcasDeferred = async { repo.obtenerMarcas() }
+                    val modelosDeferred = async { repo.obtenerModelos() }
+
+                    val resTipos = tiposDeferred.await()
+                    val resMarcas = marcasDeferred.await()
+                    val resModelos = modelosDeferred.await()
+
+                    if (seq != catalogosVehiculoSeq) return@coroutineScope
+
+                    val errores = mutableListOf<String>()
+
+                    when (resTipos) {
+                        is Resultado.Exito -> tiposVehiculo = resTipos.datos
+                        is Resultado.ErrorRed -> errores.add(resTipos.mensaje)
+                        is Resultado.ErrorNegocio -> if (!resTipos.sesionExpirada) errores.add(resTipos.mensaje)
+                        is Resultado.OperacionPendiente -> errores.add(resTipos.mensaje)
+                        is Resultado.ResultadoIncierto -> errores.add(resTipos.mensaje)
+                    }
+                    when (resMarcas) {
+                        is Resultado.Exito -> marcasVehiculo = resMarcas.datos
+                        is Resultado.ErrorRed -> errores.add(resMarcas.mensaje)
+                        is Resultado.ErrorNegocio -> if (!resMarcas.sesionExpirada) errores.add(resMarcas.mensaje)
+                        is Resultado.OperacionPendiente -> errores.add(resMarcas.mensaje)
+                        is Resultado.ResultadoIncierto -> errores.add(resMarcas.mensaje)
+                    }
+                    when (resModelos) {
+                        is Resultado.Exito -> modelosVehiculo = resModelos.datos
+                        is Resultado.ErrorRed -> errores.add(resModelos.mensaje)
+                        is Resultado.ErrorNegocio -> if (!resModelos.sesionExpirada) errores.add(resModelos.mensaje)
+                        is Resultado.OperacionPendiente -> errores.add(resModelos.mensaje)
+                        is Resultado.ResultadoIncierto -> errores.add(resModelos.mensaje)
+                    }
+
+                    errorCatalogosVehiculo = errores.firstOrNull()
+                }
+            } finally {
+                if (seq == catalogosVehiculoSeq) {
+                    cargandoCatalogosVehiculo = false
+                }
             }
         }
     }
@@ -1233,8 +1278,9 @@ class ViajeViewModel(
     }
 
     fun crearVehiculo(
-        tipoId: Long,
-        modeloId: Long,
+        tipoTexto: String,
+        marcaTexto: String,
+        modeloTexto: String,
         patente: String,
         anio: Int,
         color: String?,
@@ -1246,42 +1292,50 @@ class ViajeViewModel(
         viewModelScope.launch {
             val repo = vehiculoRepository ?: return@launch
             cargando = true
-            val req = VehiculoRequest(
-                tipoId = tipoId,
-                modeloId = modeloId,
-                patente = patente.trim().uppercase(),
-                anio = anio,
-                color = color?.trim()?.ifBlank { null },
-                capacidadPasajeros = capacidadPasajeros,
-                activo = activo
-            )
-            when (val res = repo.crearVehiculo(req)) {
-                is Resultado.Exito -> {
-                    publicarMensaje("Vehículo creado con éxito (${res.datos.patente.orEmpty()})")
-                    cargarVehiculos(soloActivos = false)
-                    onSuccess()
-                }
-                is Resultado.ErrorRed -> {
-                    publicarMensaje(res.mensaje)
-                    onError(res.mensaje)
-                }
-                is Resultado.ErrorNegocio -> {
-                    if (!res.sesionExpirada) {
-                        val err = "Error (${res.codigo}): ${res.mensaje}"
-                        publicarMensaje(err)
-                        onError(err)
+            try {
+                val req = FormHelpers.construirVehiculoRequest(
+                    tipoTexto = tipoTexto,
+                    marcaTexto = marcaTexto,
+                    modeloTexto = modeloTexto,
+                    tiposDisponibles = tiposVehiculo,
+                    marcasDisponibles = marcasVehiculo,
+                    modelosDisponibles = modelosVehiculo,
+                    patente = patente,
+                    anio = anio,
+                    color = color,
+                    capacidadPasajeros = capacidadPasajeros,
+                    activo = activo
+                )
+                when (val res = repo.crearVehiculo(req)) {
+                    is Resultado.Exito -> {
+                        publicarMensaje("Vehículo creado con éxito (${res.datos.patente.orEmpty()})")
+                        cargarVehiculos(soloActivos = false)
+                        cargarCatalogosVehiculos()
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> {
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
+                    }
+                    is Resultado.ErrorNegocio -> {
+                        if (!res.sesionExpirada) {
+                            val err = "Error (${res.codigo}): ${res.mensaje}"
+                            publicarMensaje(err)
+                            onError(err)
+                        }
+                    }
+                    is Resultado.OperacionPendiente -> {
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
+                    }
+                    is Resultado.ResultadoIncierto -> {
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
                     }
                 }
-                is Resultado.OperacionPendiente -> {
-                    publicarMensaje(res.mensaje)
-                    onError(res.mensaje)
-                }
-                is Resultado.ResultadoIncierto -> {
-                    publicarMensaje(res.mensaje)
-                    onError(res.mensaje)
-                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 

@@ -63,6 +63,7 @@ import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
+import com.example.proyectobelmonte1.view.components.CampoTextoConSugerencias
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
@@ -71,7 +72,6 @@ import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.FormularioAsignarConductorVehiculo
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
 import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
-import com.example.proyectobelmonte1.view.components.SelectorDropdown
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacionesSiCorresponde
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
@@ -225,10 +225,7 @@ fun AdministradorScreen(
                                 if (viajeViewModel.comunas.isEmpty()) {
                                     viajeViewModel.cargarComunas()
                                 }
-                                if (viajeViewModel.tiposVehiculo.isEmpty() ||
-                                    viajeViewModel.marcasVehiculo.isEmpty() ||
-                                    viajeViewModel.modelosVehiculo.isEmpty()
-                                ) {
+                                if (!viajeViewModel.cargandoCatalogosVehiculo) {
                                     viajeViewModel.cargarCatalogosVehiculos()
                                 }
                             }
@@ -412,10 +409,7 @@ fun AdministradorScreen(
                 )
                 OutlinedButton(
                     onClick = {
-                        if (viajeViewModel.tiposVehiculo.isEmpty() ||
-                            viajeViewModel.marcasVehiculo.isEmpty() ||
-                            viajeViewModel.modelosVehiculo.isEmpty()
-                        ) {
+                        if (!viajeViewModel.cargandoCatalogosVehiculo) {
                             viajeViewModel.cargarCatalogosVehiculos()
                         }
                         mostrarDialogoNuevoVehiculo = true
@@ -775,11 +769,15 @@ fun AdministradorScreen(
             marcas = viajeViewModel.marcasVehiculo,
             modelos = viajeViewModel.modelosVehiculo,
             cargando = viajeViewModel.cargando,
+            cargandoSugerencias = viajeViewModel.cargandoCatalogosVehiculo,
+            errorSugerencias = viajeViewModel.errorCatalogosVehiculo,
+            onReintentarSugerencias = { viajeViewModel.cargarCatalogosVehiculos() },
             onDismiss = { mostrarDialogoNuevoVehiculo = false },
-            onCrear = { tipoId, modeloId, patente, anio, color, capacidad, activo, onError ->
+            onCrear = { tipoTexto, marcaTexto, modeloTexto, patente, anio, color, capacidad, activo, onError ->
                 viajeViewModel.crearVehiculo(
-                    tipoId = tipoId,
-                    modeloId = modeloId,
+                    tipoTexto = tipoTexto,
+                    marcaTexto = marcaTexto,
+                    modeloTexto = modeloTexto,
                     patente = patente,
                     anio = anio,
                     color = color,
@@ -1142,15 +1140,19 @@ private fun TarjetaGestionAdmin(
 }
 
 @Composable
-private fun DialogoAltaVehiculo(
+internal fun DialogoAltaVehiculo(
     tipos: List<TipoVehiculoDto>,
     marcas: List<MarcaVehiculoDto>,
     modelos: List<ModeloVehiculoDto>,
     cargando: Boolean,
+    cargandoSugerencias: Boolean = false,
+    errorSugerencias: String? = null,
+    onReintentarSugerencias: () -> Unit = {},
     onDismiss: () -> Unit,
     onCrear: (
-        tipoId: Long,
-        modeloId: Long,
+        tipoTexto: String,
+        marcaTexto: String,
+        modeloTexto: String,
         patente: String,
         anio: Int,
         color: String?,
@@ -1159,9 +1161,9 @@ private fun DialogoAltaVehiculo(
         onError: (String) -> Unit
     ) -> Unit
 ) {
-    var tipoId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var marcaId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var modeloId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var tipoTexto by rememberSaveable { mutableStateOf("") }
+    var marcaTexto by rememberSaveable { mutableStateOf("") }
+    var modeloTexto by rememberSaveable { mutableStateOf("") }
     var patente by rememberSaveable { mutableStateOf("") }
     var anio by rememberSaveable { mutableStateOf(LocalDate.now().year.toString()) }
     var color by rememberSaveable { mutableStateOf("") }
@@ -1169,18 +1171,32 @@ private fun DialogoAltaVehiculo(
     var activo by rememberSaveable { mutableStateOf(true) }
     var errorLocal by rememberSaveable { mutableStateOf("") }
 
-    val modelosFiltrados = remember(modelos, marcaId) {
-        FormHelpers.filtrarModelosPorMarca(modelos, marcaId)
+    val marcasPorId = remember(marcas) { marcas.associateBy { it.id } }
+
+    val tiposSugeridos = remember(tipos, tipoTexto) {
+        FormHelpers.filtrarSugerenciasTexto(
+            sugerencias = tipos,
+            consulta = tipoTexto,
+            textoPrincipal = { FormHelpers.etiquetaTipoVehiculo(it) },
+            textoExtra = { it.codigo }
+        )
     }
 
-    LaunchedEffect(tipos) {
-        tipoId = FormHelpers.resolverIdSeleccionado(tipoId, tipos.map { it.id })
+    val marcasSugeridas = remember(marcas, marcaTexto) {
+        FormHelpers.filtrarSugerenciasTexto(
+            sugerencias = marcas,
+            consulta = marcaTexto,
+            textoPrincipal = { it.nombre.orEmpty() }
+        )
     }
-    LaunchedEffect(marcas) {
-        marcaId = FormHelpers.resolverIdSeleccionado(marcaId, marcas.map { it.id })
-    }
-    LaunchedEffect(modelosFiltrados) {
-        modeloId = FormHelpers.resolverIdSeleccionado(modeloId, modelosFiltrados.map { it.id })
+
+    val modelosSugeridos = remember(modelos, marcas, marcaTexto, modeloTexto) {
+        FormHelpers.sugerenciasModelosVehiculo(
+            modelos = modelos,
+            marcas = marcas,
+            marcaTexto = marcaTexto,
+            modeloTexto = modeloTexto
+        )
     }
 
     AlertDialog(
@@ -1193,35 +1209,95 @@ private fun DialogoAltaVehiculo(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SelectorDropdown(
+                when {
+                    cargandoSugerencias -> {
+                        Text(
+                            text = "Cargando sugerencias en segundo plano. Puedes escribir los datos libremente.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    !errorSugerencias.isNullOrBlank() -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "No se pudieron cargar las sugerencias; puedes escribir los valores manualmente.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = onReintentarSugerencias,
+                                enabled = !cargando
+                            ) {
+                                Text("Reintentar")
+                            }
+                        }
+                    }
+                    tipos.isEmpty() && marcas.isEmpty() && modelos.isEmpty() -> {
+                        Text(
+                            text = "Sin catálogos previos: escribe tipo, marca y modelo nuevos y se registrarán automáticamente.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                CampoTextoConSugerencias(
                     label = "Tipo de vehículo",
-                    items = tipos,
-                    selectedItem = tipos.find { it.id == tipoId },
-                    itemLabel = { t ->
-                        listOfNotNull(t.codigo, t.descripcion).joinToString(" · ").ifBlank { "Tipo #${t.id}" }
-                    },
-                    onSelect = { tipoId = it.id },
-                    emptyText = "Cargando tipos...",
+                    value = tipoTexto,
+                    onValueChange = { tipoTexto = it },
+                    suggestions = tiposSugeridos,
+                    suggestionLabel = { FormHelpers.etiquetaSugerenciaTipoVehiculo(it) },
+                    onSelectSuggestion = { tipoTexto = FormHelpers.etiquetaTipoVehiculo(it) },
+                    placeholder = "Ej.: Van, Sedán, Minibús",
+                    maxLength = FormHelpers.MAX_TIPO_VEHICULO_LENGTH,
                     enabled = !cargando
                 )
 
-                SelectorDropdown(
+                CampoTextoConSugerencias(
                     label = "Marca",
-                    items = marcas,
-                    selectedItem = marcas.find { it.id == marcaId },
-                    itemLabel = { it.nombre ?: "Marca #${it.id}" },
-                    onSelect = { marcaId = it.id },
-                    emptyText = "Cargando marcas...",
+                    value = marcaTexto,
+                    onValueChange = { marcaTexto = it },
+                    suggestions = marcasSugeridas,
+                    suggestionLabel = { it.nombre?.trim()?.ifBlank { null } ?: "Marca #${it.id}" },
+                    onSelectSuggestion = { marca ->
+                        marcaTexto = FormHelpers.normalizarTextoCatalogo(marca.nombre)
+                    },
+                    placeholder = "Ej.: Toyota, Mercedes-Benz",
+                    maxLength = FormHelpers.MAX_MARCA_VEHICULO_LENGTH,
                     enabled = !cargando
                 )
 
-                SelectorDropdown(
+                CampoTextoConSugerencias(
                     label = "Modelo",
-                    items = modelosFiltrados,
-                    selectedItem = modelosFiltrados.find { it.id == modeloId },
-                    itemLabel = { it.nombre ?: "Modelo #${it.id}" },
-                    onSelect = { modeloId = it.id },
-                    emptyText = if (marcaId == null) "Selecciona una marca primero" else "Sin modelos para esta marca",
+                    value = modeloTexto,
+                    onValueChange = { modeloTexto = it },
+                    suggestions = modelosSugeridos,
+                    suggestionLabel = { modelo ->
+                        val nombreModelo = modelo.nombre?.trim()?.ifBlank { null } ?: "Modelo #${modelo.id}"
+                        val nombreMarca = modelo.marcaId?.let { marcasPorId[it]?.nombre?.trim()?.ifBlank { null } }
+                        if (marcaTexto.isBlank() && !nombreMarca.isNullOrBlank()) {
+                            "$nombreModelo · $nombreMarca"
+                        } else {
+                            nombreModelo
+                        }
+                    },
+                    onSelectSuggestion = { modelo ->
+                        modeloTexto = FormHelpers.normalizarTextoCatalogo(modelo.nombre)
+                        if (marcaTexto.isBlank()) {
+                            modelo.marcaId?.let { idMarca ->
+                                marcasPorId[idMarca]?.nombre?.let { nombreMarca ->
+                                    marcaTexto = FormHelpers.normalizarTextoCatalogo(nombreMarca)
+                                }
+                            }
+                        }
+                    },
+                    placeholder = "Ej.: Hiace, Sprinter",
+                    maxLength = FormHelpers.MAX_MODELO_VEHICULO_LENGTH,
                     enabled = !cargando
                 )
 
@@ -1230,6 +1306,7 @@ private fun DialogoAltaVehiculo(
                     onValueChange = { patente = it.uppercase().take(10) },
                     label = { Text("Patente (ej.: ABCD12)") },
                     singleLine = true,
+                    enabled = !cargando,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1243,14 +1320,16 @@ private fun DialogoAltaVehiculo(
                         label = { Text("Año") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        enabled = !cargando,
                         modifier = Modifier.weight(1f)
                     )
                     OutlinedTextField(
                         value = capacidad,
-                        onValueChange = { capacidad = it.filter { ch -> ch.isDigit() }.take(2) },
+                        onValueChange = { capacidad = it.filter { ch -> ch.isDigit() }.take(3) },
                         label = { Text("Capacidad") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        enabled = !cargando,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1260,6 +1339,7 @@ private fun DialogoAltaVehiculo(
                     onValueChange = { color = it.take(30) },
                     label = { Text("Color (opcional)") },
                     singleLine = true,
+                    enabled = !cargando,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -1288,24 +1368,33 @@ private fun DialogoAltaVehiculo(
         confirmButton = {
             Button(
                 onClick = {
-                    val tId = tipoId
-                    val mId = modeloId
+                    val tipoNorm = FormHelpers.normalizarTextoCatalogo(tipoTexto)
+                    val marcaNorm = FormHelpers.normalizarTextoCatalogo(marcaTexto)
+                    val modeloNorm = FormHelpers.normalizarTextoCatalogo(modeloTexto)
                     val pat = patente.trim().uppercase()
                     val anioInt = anio.trim().toIntOrNull()
                     val capInt = capacidad.trim().toIntOrNull()
                     when {
-                        tId == null -> errorLocal = "Selecciona un tipo de vehículo."
-                        mId == null -> errorLocal = "Selecciona un modelo de vehículo."
+                        tipoNorm.isBlank() -> errorLocal = "Ingresa o selecciona un tipo de vehículo."
+                        tipoNorm.length > FormHelpers.MAX_TIPO_VEHICULO_LENGTH ->
+                            errorLocal = "El tipo de vehículo no puede superar ${FormHelpers.MAX_TIPO_VEHICULO_LENGTH} caracteres."
+                        marcaNorm.isBlank() -> errorLocal = "Ingresa o selecciona una marca."
+                        marcaNorm.length > FormHelpers.MAX_MARCA_VEHICULO_LENGTH ->
+                            errorLocal = "La marca no puede superar ${FormHelpers.MAX_MARCA_VEHICULO_LENGTH} caracteres."
+                        modeloNorm.isBlank() -> errorLocal = "Ingresa o selecciona un modelo."
+                        modeloNorm.length > FormHelpers.MAX_MODELO_VEHICULO_LENGTH ->
+                            errorLocal = "El modelo no puede superar ${FormHelpers.MAX_MODELO_VEHICULO_LENGTH} caracteres."
                         pat.isBlank() -> errorLocal = "Ingresa la patente."
                         anioInt == null || anioInt < 1990 || anioInt > 2100 ->
                             errorLocal = "Ingresa un año válido (1990-2100)."
-                        capInt == null || capInt <= 0 ->
-                            errorLocal = "La capacidad de pasajeros debe ser mayor a 0."
+                        capInt == null || capInt <= 0 || capInt > 999 ->
+                            errorLocal = "La capacidad de pasajeros debe estar entre 1 y 999."
                         else -> {
                             errorLocal = ""
                             onCrear(
-                                tId,
-                                mId,
+                                tipoNorm,
+                                marcaNorm,
+                                modeloNorm,
                                 pat,
                                 anioInt,
                                 color.trim().ifBlank { null },
