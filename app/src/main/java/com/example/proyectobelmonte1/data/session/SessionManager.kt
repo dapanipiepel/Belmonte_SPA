@@ -6,7 +6,11 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.proyectobelmonte1.data.ReconciliacionBaselineStore
+import com.example.proyectobelmonte1.data.fcm.FcmTokenPersistence
+import com.example.proyectobelmonte1.data.fcm.FcmTokenState
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
 import com.example.proyectobelmonte1.data.remote.interceptor.TokenProvider
 import com.google.gson.Gson
@@ -81,7 +85,7 @@ class SessionManager internal constructor(
     private val appContext: Context,
     private val cipher: SessionCipher = KeystoreSessionCipher(),
     private val gson: Gson = Gson()
-) : TokenProvider, SessionPersistence {
+) : TokenProvider, SessionPersistence, FcmTokenPersistence, ReconciliacionBaselineStore {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val hydrated = CompletableDeferred<Unit>()
@@ -95,15 +99,23 @@ class SessionManager internal constructor(
     private val _avisoSesionExpirada = MutableStateFlow<String?>(null)
     val avisoSesionExpirada: StateFlow<String?> = _avisoSesionExpirada.asStateFlow()
 
+    private val _fcmTokenState = MutableStateFlow(FcmTokenState())
+    val fcmTokenState: StateFlow<FcmTokenState> = _fcmTokenState.asStateFlow()
+
     private val _fcmToken = MutableStateFlow<String?>(null)
     val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
 
     @Volatile
     private var cachedSession: UserSession? = null
 
+    @Volatile
+    private var cachedBaselineUsers: Set<String> = emptySet()
+
     companion object {
         private val KEY_ENCRYPTED_SESSION = stringPreferencesKey("encrypted_session_v1")
         private val KEY_FCM_TOKEN = stringPreferencesKey("fcm_token_v1")
+        private val KEY_FCM_TOKEN_STATE = stringPreferencesKey("fcm_token_state_v2")
+        private val KEY_BASELINE_TRASLADOS_USERS = stringSetPreferencesKey("traslados_baseline_users_v1")
         private val BEARER_PREFIX_REGEX = Regex("^bearer\\s+", RegexOption.IGNORE_CASE)
         const val MOTIVO_SESION_EXPIRADA_DEFAULT =
             "Tu sesión expiró o fue revocada. Inicia sesión nuevamente."
@@ -167,13 +179,36 @@ class SessionManager internal constructor(
     }
 
     private suspend fun aplicarPreferencias(preferences: Preferences) {
-        val rawFcm = preferences[KEY_FCM_TOKEN]
-        if (!rawFcm.isNullOrBlank()) {
-            val plainFcm = cipher.decrypt(rawFcm)
-            _fcmToken.value = plainFcm?.trim()?.ifEmpty { null }
+        cachedBaselineUsers = preferences[KEY_BASELINE_TRASLADOS_USERS] ?: emptySet()
+
+        val rawFcmState = preferences[KEY_FCM_TOKEN_STATE]
+        val parsedFcmState = if (!rawFcmState.isNullOrBlank()) {
+            val plainState = cipher.decrypt(rawFcmState)
+            try {
+                if (!plainState.isNullOrBlank()) {
+                    gson.fromJson(plainState, FcmTokenState::class.java)
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
         } else {
-            _fcmToken.value = null
-        }
+            val legacyRawFcm = preferences[KEY_FCM_TOKEN]
+            val legacyPlain = if (!legacyRawFcm.isNullOrBlank()) {
+                cipher.decrypt(legacyRawFcm)?.trim()?.ifEmpty { null }
+            } else {
+                null
+            }
+            if (legacyPlain != null) {
+                FcmTokenState(token = legacyPlain, pendienteSincronizacion = true)
+            } else {
+                null
+            }
+        } ?: FcmTokenState()
+
+        _fcmTokenState.value = parsedFcmState
+        _fcmToken.value = parsedFcmState.token?.trim()?.ifEmpty { null }
 
         val raw = preferences[KEY_ENCRYPTED_SESSION]
         if (raw.isNullOrBlank()) {
@@ -230,19 +265,80 @@ class SessionManager internal constructor(
 
     fun getFcmToken(): String? = _fcmToken.value
 
-    suspend fun guardarFcmToken(token: String) {
-        val trimmed = token.trim()
-        _fcmToken.value = trimmed.ifEmpty { null }
+    override suspend fun obtenerEstadoFcm(): FcmTokenState {
+        hydrated.await()
+        return _fcmTokenState.value
+    }
+
+    override suspend fun guardarEstadoFcm(state: FcmTokenState) {
+        val normalizado = state.copy(
+            token = state.token?.trim()?.ifEmpty { null },
+            ultimoTokenSincronizado = state.ultimoTokenSincronizado?.trim()?.ifEmpty { null }
+        )
+        _fcmTokenState.value = normalizado
+        _fcmToken.value = normalizado.token
         try {
             appContext.dataStore.edit { preferences ->
-                if (trimmed.isEmpty()) {
-                    preferences.remove(KEY_FCM_TOKEN)
+                preferences.remove(KEY_FCM_TOKEN)
+                if (normalizado.token == null && normalizado.ultimoTokenSincronizado == null) {
+                    preferences.remove(KEY_FCM_TOKEN_STATE)
                 } else {
-                    val encrypted = cipher.encrypt(trimmed)
-                    preferences[KEY_FCM_TOKEN] = encrypted
+                    val encrypted = cipher.encrypt(gson.toJson(normalizado))
+                    preferences[KEY_FCM_TOKEN_STATE] = encrypted
                 }
             }
-        } catch (_: Exception) {}
+        } catch (_: Exception) {
+            // Evitar propagar errores de cifrado/disco en segundo plano
+        }
+    }
+
+    override suspend fun limpiarEstadoFcm() {
+        _fcmTokenState.value = FcmTokenState()
+        _fcmToken.value = null
+        try {
+            appContext.dataStore.edit { preferences ->
+                preferences.remove(KEY_FCM_TOKEN)
+                preferences.remove(KEY_FCM_TOKEN_STATE)
+            }
+        } catch (_: Exception) {
+            // Evitar propagar errores de disco
+        }
+    }
+
+    suspend fun guardarFcmToken(token: String) {
+        val trimmed = token.trim()
+        if (trimmed.isEmpty()) {
+            limpiarEstadoFcm()
+            return
+        }
+        val actual = obtenerEstadoFcm()
+        guardarEstadoFcm(
+            actual.copy(
+                token = trimmed,
+                pendienteSincronizacion = true
+            )
+        )
+    }
+
+    override suspend fun tieneLineaBaseTraslados(ownerUserId: Long): Boolean {
+        if (ownerUserId <= 0L) return false
+        hydrated.await()
+        return cachedBaselineUsers.contains(ownerUserId.toString())
+    }
+
+    override suspend fun marcarLineaBaseTraslados(ownerUserId: Long) {
+        if (ownerUserId <= 0L) return
+        val key = ownerUserId.toString()
+        if (cachedBaselineUsers.contains(key)) return
+        val updated = cachedBaselineUsers + key
+        cachedBaselineUsers = updated
+        try {
+            appContext.dataStore.edit { preferences ->
+                preferences[KEY_BASELINE_TRASLADOS_USERS] = updated
+            }
+        } catch (_: Exception) {
+            // Tolerancia ante errores de disco
+        }
     }
 
     fun consumirAvisoSesionExpirada() {
@@ -301,7 +397,8 @@ class SessionManager internal constructor(
 
     /**
      * Invocado ante HTTP 401 en rutas protegidas: invalida la sesión local y emite evento
-     * para limpiar caché/ViewModels y redirigir a Login.
+     * para limpiar caché/ViewModels y redirigir a Login. Conserva el token FCM local marcado
+     * como pendiente para re-sincronizarlo automáticamente al volver a autenticarse.
      */
     fun notificarSesionInvalida(
         motivo: String = MOTIVO_SESION_EXPIRADA_DEFAULT,
@@ -315,10 +412,31 @@ class SessionManager internal constructor(
         cachedSession = null
         _sessionState.value = null
         _avisoSesionExpirada.value = motivo.ifBlank { MOTIVO_SESION_EXPIRADA_DEFAULT }
+
+        val tokenActual = _fcmTokenState.value.token?.trim()?.ifEmpty { null }
+        val estadoPendiente = if (tokenActual != null) {
+            FcmTokenState(
+                token = tokenActual,
+                pendienteSincronizacion = true,
+                ultimoTokenSincronizado = null,
+                usuarioSincronizadoId = null
+            )
+        } else {
+            FcmTokenState()
+        }
+        _fcmTokenState.value = estadoPendiente
+        _fcmToken.value = estadoPendiente.token
+
         scope.launch {
             try {
                 appContext.dataStore.edit { preferences ->
-                    preferences.clear()
+                    preferences.remove(KEY_ENCRYPTED_SESSION)
+                    preferences.remove(KEY_FCM_TOKEN)
+                    if (estadoPendiente.token != null) {
+                        preferences[KEY_FCM_TOKEN_STATE] = cipher.encrypt(gson.toJson(estadoPendiente))
+                    } else {
+                        preferences.remove(KEY_FCM_TOKEN_STATE)
+                    }
                 }
             } catch (_: Exception) {
                 // Evitar propagar errores de disco desde el hilo de interceptor

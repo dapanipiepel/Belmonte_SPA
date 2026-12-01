@@ -39,6 +39,22 @@ object RetrofitClient {
         this.instance = null
     }
 
+    /**
+     * Inicializa RetrofitClient solo si aún no cuenta con [TokenProvider].
+     * Útil para servicios en segundo plano (p. ej. FirebaseMessagingService en arranque en frío).
+     */
+    @Synchronized
+    fun ensureInitialized(
+        provider: TokenProvider,
+        onUnauthorized: () -> Unit = {}
+    ) {
+        if (this.tokenProvider == null) {
+            this.tokenProvider = provider
+            this.onUnauthorizedHandler = onUnauthorized
+            this.instance = null
+        }
+    }
+
     fun getInstance(): ApiService {
         return instance ?: synchronized(this) {
             instance ?: run {

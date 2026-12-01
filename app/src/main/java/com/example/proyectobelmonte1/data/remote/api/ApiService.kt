@@ -401,11 +401,13 @@ interface ApiService {
 
     // --- NOTIFICACIONES PUSH Y DISPOSITIVOS (usuarios-service) ---
 
+    @Headers("Cache-Control: no-store")
     @POST("api/dispositivos")
     suspend fun registrarDispositivo(
         @Body request: RegistrarDispositivoRequest
     ): Response<MensajeResponse>
 
+    @Headers("Cache-Control: no-store")
     @HTTP(method = "DELETE", path = "api/dispositivos", hasBody = true)
     suspend fun desregistrarDispositivo(
         @Body request: RegistrarDispositivoRequest

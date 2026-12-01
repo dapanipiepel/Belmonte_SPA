@@ -8,9 +8,11 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.CatalogoRepository
+import com.example.proyectobelmonte1.data.NotificacionesRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.fcm.ParsedFcmNotification
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
@@ -31,9 +33,11 @@ import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.di.AppContainer
 import com.example.proyectobelmonte1.di.AppContainerProvider
+import com.example.proyectobelmonte1.model.AvisoNotificacion
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class ViajeViewModel(
@@ -41,7 +45,8 @@ class ViajeViewModel(
     private val sessionManager: SessionManager,
     private val viajeRepository: ViajeRepository,
     private val vehiculoRepository: VehiculoRepository?,
-    private val catalogoRepository: CatalogoRepository?
+    private val catalogoRepository: CatalogoRepository?,
+    private val notificacionesRepository: NotificacionesRepository? = null
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -57,7 +62,8 @@ class ViajeViewModel(
         sessionManager = container.sessionManager,
         viajeRepository = container.viajeRepository,
         vehiculoRepository = container.vehiculoRepository,
-        catalogoRepository = container.catalogoRepository
+        catalogoRepository = container.catalogoRepository,
+        notificacionesRepository = container.notificacionesRepository
     )
 
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
@@ -115,6 +121,19 @@ class ViajeViewModel(
 
     private var ownerUserIdActivo: Long = 0L
 
+    var avisosNotificacion by mutableStateOf<List<AvisoNotificacion>>(emptyList())
+        private set
+
+    var avisosNoLeidos by mutableStateOf(0)
+        private set
+
+    var reconciliandoAvisos by mutableStateOf(false)
+        private set
+
+    private var avisosObserverJob: Job? = null
+    private var avisosNoLeidosJob: Job? = null
+    private var avisosObservadosOwnerId: Long = 0L
+
     var cargando by mutableStateOf(false)
         private set
 
@@ -153,6 +172,31 @@ class ViajeViewModel(
         return sesionActual.idUsuario == ownerId && ownerUserIdActivo == ownerId
     }
 
+    private fun observarBandejaAvisos(ownerId: Long) {
+        val repoNotif = notificacionesRepository ?: return
+        if (ownerId <= 0L) return
+        if (avisosObservadosOwnerId == ownerId && avisosObserverJob?.isActive == true) return
+
+        avisosObserverJob?.cancel()
+        avisosNoLeidosJob?.cancel()
+        avisosObservadosOwnerId = ownerId
+
+        avisosObserverJob = viewModelScope.launch {
+            repoNotif.observarAvisos(ownerId).collect { lista ->
+                if (ownerUserIdActivo == ownerId) {
+                    avisosNotificacion = lista
+                }
+            }
+        }
+        avisosNoLeidosJob = viewModelScope.launch {
+            repoNotif.observarNoLeidos(ownerId).collect { count ->
+                if (ownerUserIdActivo == ownerId) {
+                    avisosNoLeidos = count
+                }
+            }
+        }
+    }
+
     private fun asegurarAislamientoUsuario(ownerId: Long, rol: String) {
         rolUsuarioActual = TrasladoUiRules.normalizarRol(rol)
         if (ownerUserIdActivo != 0L && ownerId > 0L && ownerUserIdActivo != ownerId) {
@@ -165,9 +209,12 @@ class ViajeViewModel(
             historial = emptyList()
             historialTrasladoId = null
             usandoCacheOffline = false
+            avisosNotificacion = emptyList()
+            avisosNoLeidos = 0
         }
         if (ownerId > 0L) {
             ownerUserIdActivo = ownerId
+            observarBandejaAvisos(ownerId)
         }
     }
 
@@ -242,6 +289,11 @@ class ViajeViewModel(
         if (historialTrasladoId == trasladoId) historial else emptyList()
 
     fun limpiarEstado() {
+        avisosObserverJob?.cancel()
+        avisosNoLeidosJob?.cancel()
+        avisosObserverJob = null
+        avisosNoLeidosJob = null
+        avisosObservadosOwnerId = 0L
         ownerUserIdActivo = 0L
         rolUsuarioActual = ""
         traslados = emptyList()
@@ -261,6 +313,9 @@ class ViajeViewModel(
         historial = emptyList()
         historialTrasladoId = null
         usandoCacheOffline = false
+        avisosNotificacion = emptyList()
+        avisosNoLeidos = 0
+        reconciliandoAvisos = false
         cargando = false
         mensaje = ""
         viewModelScope.launch {
@@ -288,6 +343,103 @@ class ViajeViewModel(
         }
     }
 
+    /**
+     * Reconcilia en segundo plano el estado autoritativo de traslados (`GET /api/traslados`,
+     * `GET /api/traslados/{id}` y `GET /api/traslados/{id}/historial`) al abrir la app,
+     * volver a primer plano, recuperar conectividad o recibir un mensaje FCM.
+     */
+    fun reconciliarTrasladosEnSegundoPlano(
+        trasladoPrioritarioId: Long? = null,
+        mostrarMensajeSiError: Boolean = false
+    ) {
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) return@launch
+            val ownerId = session.idUsuario
+            asegurarAislamientoUsuario(ownerId, session.rol)
+            reconciliandoAvisos = true
+            try {
+                val repoNotif = notificacionesRepository
+                if (repoNotif != null) {
+                    val rec = repoNotif.reconciliarTraslados(
+                        ownerUserId = ownerId,
+                        trasladoPrioritarioId = trasladoPrioritarioId
+                    )
+                    if (!esMismaSesionActiva(ownerId)) return@launch
+                    when (val res = rec.resultadoLista) {
+                        is Resultado.Exito -> {
+                            traslados = rec.trasladosActualizados
+                            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                            usandoCacheOffline = false
+                            val detalleRef = rec.detallePrioritario
+                                ?: trasladoDetalle?.let { actual ->
+                                    rec.trasladosActualizados.find { it.id == actual.id }
+                                }
+                            if (detalleRef != null && (trasladoDetalle?.id == detalleRef.id || trasladoPrioritarioId == detalleRef.id)) {
+                                trasladoDetalle = detalleRef
+                            }
+                            if (trasladoPrioritarioId != null && historialTrasladoId == trasladoPrioritarioId && rec.historialPrioritario.isNotEmpty()) {
+                                historial = rec.historialPrioritario
+                            }
+                        }
+                        is Resultado.ErrorRed -> {
+                            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                            usandoCacheOffline = viajesLocales.isNotEmpty() || traslados.isNotEmpty()
+                            if (mostrarMensajeSiError) publicarMensaje(res.mensaje)
+                        }
+                        is Resultado.ErrorNegocio -> {
+                            if (mostrarMensajeSiError && !res.sesionExpirada) {
+                                publicarMensaje(
+                                    TrasladoUiRules.formatearMensajeErrorNegocio(res.codigo, res.mensaje)
+                                )
+                            }
+                        }
+                        else -> Unit
+                    }
+                } else {
+                    val esAdmin = session.rol.equals("ADMINISTRADOR", ignoreCase = true)
+                    cargarDatosInterno(
+                        ownerId = ownerId,
+                        incluirFlotaInactiva = esAdmin,
+                        cargarConductores = esAdmin
+                    )
+                }
+            } finally {
+                reconciliandoAvisos = false
+            }
+        }
+    }
+
+    fun registrarAvisoDesdeIntentSiCorresponde(parsed: ParsedFcmNotification) {
+        val repoNotif = notificacionesRepository ?: return
+        viewModelScope.launch {
+            val session = sessionManager.esperarInicializacion()
+            if (session == null || !session.esActiva) return@launch
+            asegurarAislamientoUsuario(session.idUsuario, session.rol)
+            repoNotif.registrarAvisoFcm(session.idUsuario, parsed)
+        }
+    }
+
+    fun marcarAvisoLeido(avisoId: Long) {
+        val repoNotif = notificacionesRepository ?: return
+        viewModelScope.launch {
+            val ownerId = sessionManager.getCurrentSession()?.idUsuario ?: ownerUserIdActivo
+            if (ownerId > 0L) {
+                repoNotif.marcarComoLeido(ownerId, avisoId)
+            }
+        }
+    }
+
+    fun marcarTodosAvisosLeidos() {
+        val repoNotif = notificacionesRepository ?: return
+        viewModelScope.launch {
+            val ownerId = sessionManager.getCurrentSession()?.idUsuario ?: ownerUserIdActivo
+            if (ownerId > 0L) {
+                repoNotif.marcarTodosComoLeidos(ownerId)
+            }
+        }
+    }
+
     private suspend fun cargarDatosInterno(
         ownerId: Long,
         incluirFlotaInactiva: Boolean = false,
@@ -296,7 +448,14 @@ class ViajeViewModel(
         if (!esMismaSesionActiva(ownerId)) return
         viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
 
-        when (val res = viajeRepository.obtenerTrasladosRemotos(ownerId)) {
+        val repoNotif = notificacionesRepository
+        val resultadoLista = if (repoNotif != null) {
+            repoNotif.reconciliarTraslados(ownerId).resultadoLista
+        } else {
+            viajeRepository.obtenerTrasladosRemotos(ownerId)
+        }
+
+        when (val res = resultadoLista) {
             is Resultado.Exito -> {
                 if (!esMismaSesionActiva(ownerId)) return
                 traslados = res.datos
@@ -564,6 +723,7 @@ class ViajeViewModel(
             val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             if (session != null) {
                 asegurarAislamientoUsuario(ownerId, session.rol)
+                notificacionesRepository?.marcarTrasladoComoLeido(ownerId, trasladoId)
             }
 
             if (trasladoDetalle?.id != trasladoId) {

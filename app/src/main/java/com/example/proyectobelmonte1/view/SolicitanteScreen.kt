@@ -58,6 +58,7 @@ import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
@@ -95,6 +96,7 @@ fun SolicitanteScreen(
     var busquedaPasajero by rememberSaveable { mutableStateOf("") }
     var mostrarDialogoNuevoPasajero by rememberSaveable { mutableStateOf(false) }
     var mostrarSesiones by rememberSaveable { mutableStateOf(false) }
+    var mostrarAvisos by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     SolicitarPermisoNotificacionesSiCorresponde()
@@ -205,6 +207,14 @@ fun SolicitanteScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
+                    onClick = { mostrarAvisos = true },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    val noLeidos = viajeViewModel.avisosNoLeidos
+                    Text(if (noLeidos > 0) "Avisos ($noLeidos)" else "Avisos")
+                }
+
+                OutlinedButton(
                     onClick = { mostrarSesiones = true },
                     modifier = Modifier.weight(1f)
                 ) {
@@ -223,7 +233,7 @@ fun SolicitanteScreen(
                     },
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Cerrar sesión")
+                    Text("Salir")
                 }
             }
 
@@ -681,6 +691,26 @@ fun SolicitanteScreen(
             }
         }
         }
+    }
+
+    if (mostrarAvisos) {
+        BandejaAvisosDialog(
+            avisos = viajeViewModel.avisosNotificacion,
+            noLeidos = viajeViewModel.avisosNoLeidos,
+            reconciliando = viajeViewModel.reconciliandoAvisos,
+            onSincronizar = {
+                viajeViewModel.reconciliarTrasladosEnSegundoPlano(mostrarMensajeSiError = true)
+            },
+            onMarcarTodosLeidos = { viajeViewModel.marcarTodosAvisosLeidos() },
+            onAbrirAviso = { aviso ->
+                viajeViewModel.marcarAvisoLeido(aviso.id)
+                mostrarAvisos = false
+                aviso.trasladoId?.let { id ->
+                    navController.navigate("${Routes.DETALLE_VIAJE}/$id")
+                }
+            },
+            onDismiss = { mostrarAvisos = false }
+        )
     }
 
     if (mostrarSesiones) {

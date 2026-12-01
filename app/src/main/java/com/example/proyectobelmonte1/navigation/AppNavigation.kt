@@ -2,17 +2,26 @@ package com.example.proyectobelmonte1.navigation
 
 import android.app.Application
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.proyectobelmonte1.data.fcm.FcmNotificationEventBus
+import com.example.proyectobelmonte1.data.fcm.NetworkConnectivityMonitor
 import com.example.proyectobelmonte1.di.AppContainerProvider
 import com.example.proyectobelmonte1.view.AdministradorScreen
 import com.example.proyectobelmonte1.view.ConductorQRScreen
@@ -39,7 +48,82 @@ fun AppNavigation(
     val resolvedViajeViewModel = viajeViewModel ?: viewModel(factory = viewModelFactory)
     val resolvedAdminUsuariosViewModel = adminUsuariosViewModel ?: viewModel(factory = viewModelFactory)
     val navController = rememberNavController()
+    val lifecycleOwner = LocalLifecycleOwner.current
+
     val userRole by resolvedAuthViewModel.userRole.collectAsState()
+    val sessionState by resolvedAuthViewModel.sessionState.collectAsState()
+    val navegacionPendiente by FcmNotificationEventBus.navegacionPendiente.collectAsState()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val rutaActual = navBackStackEntry?.destination?.route
+
+    var primerResumeConsumido by remember { mutableStateOf(false) }
+
+    // Monitor de conectividad: al recuperar red, reintenta token FCM pendiente y reconcilia traslados.
+    val connectivityMonitor = remember(application) {
+        NetworkConnectivityMonitor(application)
+    }
+    DisposableEffect(connectivityMonitor) {
+        connectivityMonitor.iniciar()
+        onDispose { connectivityMonitor.detener() }
+    }
+
+    LaunchedEffect(connectivityMonitor, resolvedAuthViewModel, resolvedViajeViewModel) {
+        connectivityMonitor.conectividadRecuperada.collect {
+            if (resolvedAuthViewModel.sessionState.value?.esActiva == true) {
+                resolvedAuthViewModel.sincronizarFcmToken(forzarConsultaFirebase = true)
+                resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano()
+            }
+        }
+    }
+
+    // Al volver a primer plano, reintenta token FCM pendiente y reconcilia estado autoritativo de traslados.
+    DisposableEffect(lifecycleOwner, resolvedAuthViewModel, resolvedViajeViewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                if (primerResumeConsumido && resolvedAuthViewModel.sessionState.value?.esActiva == true) {
+                    resolvedAuthViewModel.sincronizarFcmToken(forzarConsultaFirebase = false)
+                    resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano()
+                }
+                primerResumeConsumido = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Al recibir un push FCM con la app abierta, reconcilia inmediatamente el traslado afectado.
+    LaunchedEffect(resolvedViajeViewModel) {
+        FcmNotificationEventBus.mensajesRecibidos.collect { parsed ->
+            if (resolvedAuthViewModel.sessionState.value?.esActiva == true) {
+                resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
+                    trasladoPrioritarioId = parsed.trasladoId
+                )
+            }
+        }
+    }
+
+    // Al tocar una notificación navegable con sesión activa y fuera de Splash/Login, abre el traslado.
+    LaunchedEffect(navegacionPendiente, sessionState, rutaActual) {
+        if (navegacionPendiente == null) return@LaunchedEffect
+        val sesionActiva = sessionState?.esActiva == true
+        val enPantallaAutenticada = rutaActual != null &&
+            rutaActual != Routes.SPLASH &&
+            rutaActual != Routes.LOGIN
+
+        if (sesionActiva && enPantallaAutenticada) {
+            val consumido = FcmNotificationEventBus.consumirNavegacionPendiente() ?: return@LaunchedEffect
+            resolvedViajeViewModel.registrarAvisoDesdeIntentSiCorresponde(consumido)
+            val trasladoId = consumido.trasladoId
+            if (trasladoId != null && trasladoId > 0L) {
+                resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
+                    trasladoPrioritarioId = trasladoId
+                )
+                navController.navigate("${Routes.DETALLE_VIAJE}/$trasladoId") {
+                    launchSingleTop = true
+                }
+            }
+        }
+    }
 
     // Ante cualquier 401 en rutas protegidas, limpiar estado/caché (incluida PII admin) y volver a Login.
     LaunchedEffect(resolvedAuthViewModel) {

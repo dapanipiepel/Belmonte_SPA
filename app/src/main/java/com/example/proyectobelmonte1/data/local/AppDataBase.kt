@@ -7,17 +7,20 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.example.proyectobelmonte1.model.AvisoNotificacion
 import com.example.proyectobelmonte1.model.Viaje
 
 @Database(
-    entities = [Viaje::class],
-    version = 3,
+    entities = [Viaje::class, AvisoNotificacion::class],
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(EstadoViajeConverter::class)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun viajeDao(): ViajeDao
+
+    abstract fun avisoNotificacionDao(): AvisoNotificacionDao
 
     companion object {
 
@@ -102,6 +105,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración v3 -> v4:
+         * - Crea tabla `avisos_notificacion` aislada por `ownerUserId` y deduplicada por
+         *   `(ownerUserId, dedupeKey)` para persistir avisos FCM y eventos reconciliados de traslados.
+         */
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `avisos_notificacion` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `ownerUserId` INTEGER NOT NULL,
+                        `dedupeKey` TEXT NOT NULL,
+                        `trasladoId` INTEGER,
+                        `estado` TEXT,
+                        `titulo` TEXT NOT NULL,
+                        `cuerpo` TEXT NOT NULL,
+                        `origen` TEXT NOT NULL,
+                        `recibidoEnEpochMillis` INTEGER NOT NULL,
+                        `leido` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_avisos_notificacion_ownerUserId_dedupeKey` ON `avisos_notificacion` (`ownerUserId`, `dedupeKey`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_avisos_notificacion_ownerUserId_recibidoEnEpochMillis` ON `avisos_notificacion` (`ownerUserId`, `recibidoEnEpochMillis`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_avisos_notificacion_ownerUserId_trasladoId` ON `avisos_notificacion` (`ownerUserId`, `trasladoId`)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instancia = INSTANCE ?: Room.databaseBuilder(
@@ -109,7 +147,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "belmonte_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
 

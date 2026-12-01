@@ -7,9 +7,12 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.proyectobelmonte1.data.AdminUsuariosRepository
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.CatalogoRepository
+import com.example.proyectobelmonte1.data.NotificacionesRepository
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeQrRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.fcm.FcmDeviceSyncCoordinator
+import com.example.proyectobelmonte1.data.fcm.FcmTokenManager
 import com.example.proyectobelmonte1.data.local.AppDatabase
 import com.example.proyectobelmonte1.data.qr.QrJwksCacheStore
 import com.example.proyectobelmonte1.data.qr.SecureQrJwksCacheStore
@@ -33,6 +36,10 @@ interface AppContainer {
     val authRepository: AuthRepository?
     val adminUsuariosRepository: AdminUsuariosRepository?
     val viajeQrRepository: ViajeQrRepository?
+        get() = null
+    val notificacionesRepository: NotificacionesRepository?
+        get() = null
+    val fcmDeviceSyncCoordinator: FcmDeviceSyncCoordinator?
         get() = null
 
     fun viewModelFactory(application: Application): ViewModelProvider.Factory =
@@ -71,6 +78,14 @@ class DefaultAppContainer(
         )
     }
 
+    override val notificacionesRepository: NotificacionesRepository by lazy {
+        NotificacionesRepository(
+            avisoDao = database.avisoNotificacionDao(),
+            viajeRepository = viajeRepository,
+            baselineStore = sessionManager
+        )
+    }
+
     override val viajeQrRepository: ViajeQrRepository by lazy {
         ViajeQrRepository(
             apiService = apiService,
@@ -88,6 +103,13 @@ class DefaultAppContainer(
 
     override val authRepository: AuthRepository? by lazy {
         apiService?.let { AuthRepository(it, sessionManager) }
+    }
+
+    override val fcmDeviceSyncCoordinator: FcmDeviceSyncCoordinator by lazy {
+        FcmTokenManager.crearCoordinador(
+            sessionManager = sessionManager,
+            authRepositoryProvider = { authRepository }
+        )
     }
 
     override val adminUsuariosRepository: AdminUsuariosRepository? by lazy {

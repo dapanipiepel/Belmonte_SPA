@@ -15,8 +15,12 @@
     <init>(...);
 }
 
-# Conservar modelo de sesión persistido en JSON cifrado con Gson
+# Conservar modelo de sesión y estado FCM persistidos en JSON cifrado con Gson
 -keep class com.example.proyectobelmonte1.data.session.UserSession {
+    <fields>;
+    <init>(...);
+}
+-keep class com.example.proyectobelmonte1.data.fcm.FcmTokenState {
     <fields>;
     <init>(...);
 }

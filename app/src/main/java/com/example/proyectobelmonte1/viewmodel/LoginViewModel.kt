@@ -12,6 +12,7 @@ import com.example.proyectobelmonte1.data.fcm.FcmTokenManager
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.data.session.UserSession
+import com.example.proyectobelmonte1.di.AppContainerProvider
 import kotlinx.coroutines.launch
 
 class LoginViewModel(application: Application) : AndroidViewModel(application) {
@@ -81,7 +82,12 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
                     sesionAutenticada = res.datos
                     contrasena = ""
                     cargando = false
-                    FcmTokenManager.sincronizarToken(sessionManager, repo, viewModelScope)
+                    val coordinator = AppContainerProvider.get(getApplication()).fcmDeviceSyncCoordinator
+                    if (coordinator != null) {
+                        coordinator.sincronizarDispositivoSiCorresponde(forzarConsultaFirebase = true)
+                    } else {
+                        FcmTokenManager.sincronizarToken(sessionManager, repo, viewModelScope)
+                    }
                     onExito(res.datos)
                 }
                 is Resultado.ErrorNegocio -> {
@@ -300,6 +306,16 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 val repo = obtenerAuthRepository()
+                val coordinator = AppContainerProvider.get(getApplication()).fcmDeviceSyncCoordinator
+                if (coordinator != null) {
+                    coordinator.desregistrarAntesDeLogout()
+                } else {
+                    val fcmToken = sessionManager.obtenerEstadoFcm().token
+                    if (!fcmToken.isNullOrBlank() && repo != null) {
+                        runCatching { repo.desregistrarDispositivo(fcmToken) }
+                    }
+                    sessionManager.limpiarEstadoFcm()
+                }
                 if (repo != null) {
                     repo.logout()
                 } else {
@@ -308,6 +324,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: Exception) {
                 sessionManager.cerrarSesion()
             }
+            sessionManager.consumirAvisoSesionExpirada()
             sesionAutenticada = null
             correo = ""
             contrasena = ""

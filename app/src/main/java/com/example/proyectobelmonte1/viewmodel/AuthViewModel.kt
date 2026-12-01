@@ -8,6 +8,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.proyectobelmonte1.data.AuthRepository
 import com.example.proyectobelmonte1.data.Resultado
+import com.example.proyectobelmonte1.data.fcm.FcmDeviceSyncCoordinator
 import com.example.proyectobelmonte1.data.fcm.FcmTokenManager
 import com.example.proyectobelmonte1.data.remote.dto.ResumenSesionDto
 import com.example.proyectobelmonte1.data.session.SessionManager
@@ -23,7 +24,8 @@ import kotlinx.coroutines.launch
 class AuthViewModel(
     application: Application,
     private val sessionManager: SessionManager,
-    private val authRepository: AuthRepository?
+    private val authRepository: AuthRepository?,
+    private val fcmDeviceSyncCoordinator: FcmDeviceSyncCoordinator? = null
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -37,7 +39,8 @@ class AuthViewModel(
     ) : this(
         application = application,
         sessionManager = container.sessionManager,
-        authRepository = container.authRepository
+        authRepository = container.authRepository,
+        fcmDeviceSyncCoordinator = container.fcmDeviceSyncCoordinator
     )
 
     val sessionState: StateFlow<UserSession?> = sessionManager.sessionState
@@ -83,12 +86,19 @@ class AuthViewModel(
         sincronizarFcmToken()
     }
 
-    fun sincronizarFcmToken() {
-        FcmTokenManager.sincronizarToken(
-            sessionManager = sessionManager,
-            authRepository = authRepository,
-            scope = viewModelScope
-        )
+    fun sincronizarFcmToken(forzarConsultaFirebase: Boolean = true) {
+        val coordinator = fcmDeviceSyncCoordinator
+        if (coordinator != null) {
+            viewModelScope.launch {
+                coordinator.sincronizarDispositivoSiCorresponde(forzarConsultaFirebase)
+            }
+        } else {
+            FcmTokenManager.sincronizarToken(
+                sessionManager = sessionManager,
+                authRepository = authRepository,
+                scope = viewModelScope
+            )
+        }
     }
 
     fun consumirAvisoSesionExpirada() {
@@ -195,10 +205,14 @@ class AuthViewModel(
         val esActual = sesionId == sesionActualId || sesionId == sessionManager.getCurrentSession()?.sesionId
         viewModelScope.launch {
             cargandoSesiones = true
+            if (esActual) {
+                desregistrarDispositivoYLimpiaEstadoLocal()
+            }
             when (val res = repo.revocarSesionPropia(sesionId)) {
                 is Resultado.Exito -> {
                     if (esActual) {
                         sessionManager.cerrarSesion()
+                        sessionManager.consumirAvisoSesionExpirada()
                         limpiarSesionLocal()
                         onSesionActualRevocada()
                     } else {
@@ -229,14 +243,9 @@ class AuthViewModel(
     fun cerrarSesion(onCerrada: () -> Unit = {}) {
         viewModelScope.launch {
             try {
-                val fcmToken = sessionManager.getFcmToken()
-                if (!fcmToken.isNullOrBlank() && authRepository != null) {
-                    try {
-                        authRepository.desregistrarDispositivo(fcmToken)
-                    } catch (_: Throwable) {
-                        // Tolera fallos de red o backend no desplegado sin bloquear el cierre de sesión
-                    }
-                }
+                // 1) Desregistrar dispositivo mientras el Bearer JWT sigue vigente y limpiar estado local FCM
+                desregistrarDispositivoYLimpiaEstadoLocal()
+                // 2) Ejecutar POST /api/auth/logout y cerrar sesión local
                 if (authRepository != null) {
                     authRepository.logout()
                 } else {
@@ -245,9 +254,28 @@ class AuthViewModel(
             } catch (_: Throwable) {
                 sessionManager.cerrarSesion()
             } finally {
+                sessionManager.consumirAvisoSesionExpirada()
                 limpiarSesionLocal()
                 onCerrada()
             }
+        }
+    }
+
+    private suspend fun desregistrarDispositivoYLimpiaEstadoLocal() {
+        val coordinator = fcmDeviceSyncCoordinator
+        if (coordinator != null) {
+            coordinator.desregistrarAntesDeLogout()
+        } else {
+            val estado = sessionManager.obtenerEstadoFcm()
+            val fcmToken = estado.token ?: estado.ultimoTokenSincronizado
+            if (!fcmToken.isNullOrBlank() && authRepository != null) {
+                try {
+                    authRepository.desregistrarDispositivo(fcmToken)
+                } catch (_: Throwable) {
+                    // Tolera fallos de red sin bloquear el cierre de sesión
+                }
+            }
+            sessionManager.limpiarEstadoFcm()
         }
     }
 }
