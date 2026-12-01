@@ -14,6 +14,7 @@ import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.google.gson.Gson
+import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
 class CatalogoRepository(
@@ -30,6 +31,8 @@ class CatalogoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar comunas.")
         } catch (e: Exception) {
@@ -45,6 +48,8 @@ class CatalogoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar países.")
         } catch (e: Exception) {
@@ -60,6 +65,8 @@ class CatalogoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar tipos de documento.")
         } catch (e: Exception) {
@@ -78,6 +85,8 @@ class CatalogoRepository(
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             Resultado.ErrorRed("Sin conexión al cargar empresas.")
         } catch (e: Exception) {

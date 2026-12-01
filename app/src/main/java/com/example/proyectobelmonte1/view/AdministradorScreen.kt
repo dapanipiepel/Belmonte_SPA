@@ -222,7 +222,7 @@ fun AdministradorScreen(
                         when (seccionActiva) {
                             SeccionAdmin.TRASLADOS_FLOTA -> {
                                 viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
-                                if (viajeViewModel.comunas.isEmpty()) {
+                                if (!viajeViewModel.cargandoComunas) {
                                     viajeViewModel.cargarComunas()
                                 }
                                 if (!viajeViewModel.cargandoCatalogosVehiculo) {
@@ -606,6 +606,9 @@ fun AdministradorScreen(
                                 conductoresActivos = conductoresActivos,
                                 vehiculosActivos = vehiculosActivos,
                                 comunas = viajeViewModel.comunas,
+                                cargandoComunas = viajeViewModel.cargandoComunas,
+                                errorComunas = viajeViewModel.errorComunas,
+                                onReintentarComunas = { viajeViewModel.cargarComunas() },
                                 cargando = viajeViewModel.cargando,
                                 onAsignar = { conductorId, vehiculoId, motivo, onSuccess ->
                                     viajeViewModel.asignarConductor(
@@ -616,11 +619,11 @@ fun AdministradorScreen(
                                         onSuccess = onSuccess
                                     )
                                 },
-                                onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
                                     viajeViewModel.editarRuta(
                                         trasladoId = t.id,
-                                        origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
-                                        destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
+                                        origen = origenUbicacion,
+                                        destino = destinoUbicacion,
                                         fechaHoraViaje = nuevaFechaInicio,
                                         fechaHoraTerminoEstimado = nuevaFechaTermino,
                                         numeroVuelo = nuevoVuelo,
@@ -684,6 +687,9 @@ fun AdministradorScreen(
                                 conductoresActivos = conductoresActivos,
                                 vehiculosActivos = vehiculosActivos,
                                 comunas = viajeViewModel.comunas,
+                                cargandoComunas = viajeViewModel.cargandoComunas,
+                                errorComunas = viajeViewModel.errorComunas,
+                                onReintentarComunas = { viajeViewModel.cargarComunas() },
                                 cargando = viajeViewModel.cargando,
                                 onReasignar = { conductorId, vehiculoId, motivo, onSuccess ->
                                     viajeViewModel.asignarConductor(
@@ -694,11 +700,11 @@ fun AdministradorScreen(
                                         onSuccess = onSuccess
                                     )
                                 },
-                                onEditarRuta = { cOrigen, nuevoOrigen, cDestino, nuevoDestino, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
                                     viajeViewModel.editarRuta(
                                         trasladoId = t.id,
-                                        origen = UbicacionRequestDto(comunaId = cOrigen, direccion = nuevoOrigen),
-                                        destino = UbicacionRequestDto(comunaId = cDestino, direccion = nuevoDestino),
+                                        origen = origenUbicacion,
+                                        destino = destinoUbicacion,
                                         fechaHoraViaje = nuevaFechaInicio,
                                         fechaHoraTerminoEstimado = nuevaFechaTermino,
                                         numeroVuelo = nuevoVuelo,
@@ -800,9 +806,12 @@ private fun TarjetaAsignacionAdmin(
     conductoresActivos: List<ConductorDto>,
     vehiculosActivos: List<VehiculoResponse>,
     comunas: List<ComunaDto>,
+    cargandoComunas: Boolean,
+    errorComunas: String?,
+    onReintentarComunas: () -> Unit,
     cargando: Boolean,
     onAsignar: (Long, Long, String?, () -> Unit) -> Unit,
-    onEditarRuta: (Long, String, Long, String, String, String, String?, String?, () -> Unit) -> Unit,
+    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, () -> Unit) -> Unit,
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit
 ) {
@@ -887,8 +896,11 @@ private fun TarjetaAsignacionAdmin(
                         traslado = traslado,
                         comunas = comunas,
                         cargando = cargando,
-                        onGuardar = { cOrig, dirOrig, cDest, dirDest, iniIso, finIso, vuelo, motivo ->
-                            onEditarRuta(cOrig, dirOrig, cDest, dirDest, iniIso, finIso, vuelo, motivo) {
+                        cargandoComunas = cargandoComunas,
+                        errorComunas = errorComunas,
+                        onReintentarComunas = onReintentarComunas,
+                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
+                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo) {
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },
@@ -932,9 +944,12 @@ private fun TarjetaGestionAdmin(
     conductoresActivos: List<ConductorDto>,
     vehiculosActivos: List<VehiculoResponse>,
     comunas: List<ComunaDto>,
+    cargandoComunas: Boolean,
+    errorComunas: String?,
+    onReintentarComunas: () -> Unit,
     cargando: Boolean,
     onReasignar: (Long, Long, String?, () -> Unit) -> Unit,
-    onEditarRuta: (Long, String, Long, String, String, String, String?, String?, () -> Unit) -> Unit,
+    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, () -> Unit) -> Unit,
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit
 ) {
@@ -1063,8 +1078,11 @@ private fun TarjetaGestionAdmin(
                         traslado = traslado,
                         comunas = comunas,
                         cargando = cargando,
-                        onGuardar = { cOrig, dirOrig, cDest, dirDest, iniIso, finIso, vuelo, motivo ->
-                            onEditarRuta(cOrig, dirOrig, cDest, dirDest, iniIso, finIso, vuelo, motivo) {
+                        cargandoComunas = cargandoComunas,
+                        errorComunas = errorComunas,
+                        onReintentarComunas = onReintentarComunas,
+                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
+                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo) {
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },

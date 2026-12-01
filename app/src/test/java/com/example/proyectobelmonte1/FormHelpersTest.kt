@@ -1,5 +1,6 @@
 package com.example.proyectobelmonte1
 
+import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
@@ -335,5 +336,80 @@ class FormHelpersTest {
         // Con marca nueva -> sin sugerencias cruzadas de otra marca, permitiendo escribir libremente
         val marcaNueva = FormHelpers.sugerenciasModelosVehiculo(modelos, marcas, "BYD", "Dolphin")
         assertTrue(marcaNueva.isEmpty())
+    }
+
+    @Test
+    fun construyeUbicacionRequestConComunaLibreYComunasExistentes() {
+        val comunas = listOf(
+            ComunaDto(15L, "Providencia", 1L, "Metropolitana", 1L),
+            ComunaDto(22L, "Ñuñoa", 1L, "Metropolitana", 1L),
+            ComunaDto(30L, "Viña del Mar", 2L, "Valparaíso", 1L)
+        )
+
+        // 1. Base en blanco -> envía nombre de comuna normalizado sin comunaId
+        val reqNuevaBaseVacia = FormHelpers.construirUbicacionRequest(
+            comunaTexto = "  Las   Condes  ",
+            comunasDisponibles = emptyList(),
+            direccion = "  Av. Apoquindo 4500  ",
+            latitud = -33.41,
+            longitud = -70.58
+        )
+        assertNull(reqNuevaBaseVacia.comunaId)
+        assertEquals("Las Condes", reqNuevaBaseVacia.comuna)
+        assertEquals("Av. Apoquindo 4500", reqNuevaBaseVacia.direccion)
+        assertEquals(-33.41, reqNuevaBaseVacia.latitud)
+        assertEquals(-70.58, reqNuevaBaseVacia.longitud)
+
+        // 2. Coincidencia exacta normalizada (insensible a mayúsculas) -> referencia por comunaId
+        val reqExistente = FormHelpers.construirUbicacionRequest(
+            comunaTexto = "  providencia ",
+            comunasDisponibles = comunas,
+            direccion = "Av. Providencia 1234",
+            latitud = -33.42,
+            longitud = null // coordenadas incompletas se omiten
+        )
+        assertEquals(15L, reqExistente.comunaId)
+        assertNull(reqExistente.comuna)
+        assertNull(reqExistente.latitud)
+        assertNull(reqExistente.longitud)
+
+        // 3. Coincidencia por etiqueta "Comuna (Región)" -> referencia por comunaId
+        val reqPorEtiqueta = FormHelpers.construirUbicacionRequest(
+            comunaTexto = "Providencia (Metropolitana)",
+            comunasDisponibles = comunas,
+            direccion = "Pedro de Valdivia 100"
+        )
+        assertEquals(15L, reqPorEtiqueta.comunaId)
+        assertNull(reqPorEtiqueta.comuna)
+
+        // 4. Usuario tenía comunaIdPreferida pero escribió una comuna nueva -> no reutiliza ID anterior
+        val reqEditadaANueva = FormHelpers.construirUbicacionRequest(
+            comunaTexto = "Puerto Varas",
+            comunasDisponibles = comunas,
+            direccion = "Costanera 500",
+            comunaIdPreferida = 15L
+        )
+        assertNull(reqEditadaANueva.comunaId)
+        assertEquals("Puerto Varas", reqEditadaANueva.comuna)
+    }
+
+    @Test
+    fun filtraSugerenciasComunasPorNombreYRegionSinTildes() {
+        val comunas = listOf(
+            ComunaDto(15L, "Providencia", 1L, "Metropolitana", 1L),
+            ComunaDto(22L, "Ñuñoa", 1L, "Metropolitana", 1L),
+            ComunaDto(30L, "Viña del Mar", 2L, "Valparaíso", 1L)
+        )
+
+        // Consulta vacía -> devuelve todas las sugerencias disponibles
+        assertEquals(listOf(15L, 22L, 30L), FormHelpers.sugerenciasComunas(comunas, "").map { it.idComuna })
+
+        // Búsqueda sin tilde ni eñe -> encuentra Viña del Mar y Ñuñoa
+        assertEquals(listOf(22L), FormHelpers.sugerenciasComunas(comunas, "nunoa").map { it.idComuna })
+        assertEquals(listOf(30L), FormHelpers.sugerenciasComunas(comunas, "valparaiso").map { it.idComuna })
+
+        // Comuna nueva sin coincidencias -> lista vacía sin bloquear escritura
+        assertTrue(FormHelpers.sugerenciasComunas(comunas, "Vitacura").isEmpty())
+        assertTrue(FormHelpers.sugerenciasComunas(emptyList(), "Providencia").isEmpty())
     }
 }

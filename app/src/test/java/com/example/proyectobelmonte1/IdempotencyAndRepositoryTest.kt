@@ -789,6 +789,66 @@ class IdempotencyAndRepositoryTest {
         assertTrue("Tras 409 debe limpiarse la clave idempotente", keysRecibidas[1] != keysRecibidas[2])
     }
 
+    @Test
+    fun obtenerComunasConBaseVaciaPreservaCancelacionYPermiteCrearTrasladoConComunaNueva() = runBlocking {
+        var cancelarComunas = false
+        var ultimoRequestCrear: CrearTrasladoRequest? = null
+        val dao = FakeViajeDao()
+
+        val api = object : BaseFakeApiService() {
+            override suspend fun obtenerComunas(): Response<List<ComunaDto>> {
+                if (cancelarComunas) {
+                    throw kotlinx.coroutines.CancellationException("Cancelación controlada")
+                }
+                return Response.success(emptyList())
+            }
+
+            override suspend fun crearTraslado(
+                idempotencyKey: String,
+                request: CrearTrasladoRequest
+            ): Response<TrasladoResponse> {
+                ultimoRequestCrear = request
+                return Response.success(
+                    trasladoEjemplo(120L).copy(
+                        origen = UbicacionResponseDto(1L, 501L, request.origen.direccion),
+                        destino = UbicacionResponseDto(2L, 502L, request.destino.direccion)
+                    )
+                )
+            }
+        }
+
+        val catalogoRepo = CatalogoRepository(api)
+        val resVacio = catalogoRepo.obtenerComunas()
+        assertTrue(resVacio is Resultado.Exito && resVacio.datos.isEmpty())
+
+        cancelarComunas = true
+        var seRelanzoCancelacion = false
+        try {
+            catalogoRepo.obtenerComunas()
+        } catch (_: kotlinx.coroutines.CancellationException) {
+            seRelanzoCancelacion = true
+        }
+        assertTrue("CatalogoRepository debe relanzar CancellationException", seRelanzoCancelacion)
+
+        val viajeRepo = ViajeRepository(dao, api, IdempotencyKeyStore(), gson, ownerUserIdProvider = { 10L })
+        val reqNuevo = CrearTrasladoRequest(
+            origen = UbicacionRequestDto(comuna = "Providencia", direccion = "Av. Providencia 1234"),
+            destino = UbicacionRequestDto(comuna = "Pudahuel", direccion = "Aeropuerto SCL"),
+            fechaHoraViaje = "2026-12-10T10:00:00-03:00",
+            fechaHoraTerminoEstimado = "2026-12-10T11:00:00-03:00",
+            numeroVuelo = null,
+            pasajeroIds = listOf(1L)
+        )
+        val resCrear = viajeRepo.crearTraslado(reqNuevo)
+        assertTrue(resCrear is Resultado.Exito)
+        assertEquals(null, ultimoRequestCrear?.origen?.comunaId)
+        assertEquals("Providencia", ultimoRequestCrear?.origen?.comuna)
+        assertEquals(null, ultimoRequestCrear?.destino?.comunaId)
+        assertEquals("Pudahuel", ultimoRequestCrear?.destino?.comuna)
+        assertEquals(501L, (resCrear as Resultado.Exito).datos.origen?.comunaId)
+        assertEquals(502L, resCrear.datos.destino?.comunaId)
+    }
+
     private class FakeSessionPersistence : SessionPersistence {
         var actual: UserSession? = null
         var cerrarCalls: Int = 0

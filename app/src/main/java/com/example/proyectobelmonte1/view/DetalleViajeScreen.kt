@@ -42,7 +42,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.components.BadgeReputacionConductor
@@ -457,11 +456,14 @@ fun DetalleViajeScreen(
                                     traslado = traslado,
                                     comunas = viajeViewModel.comunas,
                                     cargando = viajeViewModel.cargando,
-                                    onGuardar = { cOrig, dirOrig, cDest, dirDest, iniIso, finIso, vuelo, motivo ->
+                                    cargandoComunas = viajeViewModel.cargandoComunas,
+                                    errorComunas = viajeViewModel.errorComunas,
+                                    onReintentarComunas = { viajeViewModel.cargarComunas() },
+                                    onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
                                         viajeViewModel.editarRuta(
                                             trasladoId = traslado.id,
-                                            origen = UbicacionRequestDto(comunaId = cOrig, direccion = dirOrig),
-                                            destino = UbicacionRequestDto(comunaId = cDest, direccion = dirDest),
+                                            origen = origenUbic,
+                                            destino = destinoUbic,
                                             fechaHoraViaje = iniIso,
                                             fechaHoraTerminoEstimado = finIso,
                                             numeroVuelo = vuelo,

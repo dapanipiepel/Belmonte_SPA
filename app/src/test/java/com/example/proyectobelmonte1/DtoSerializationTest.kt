@@ -102,6 +102,31 @@ class DtoSerializationTest {
         assertTrue(jsonCrear.contains("\"fechaHoraTerminoEstimado\":\"2026-10-20T09:30:00-03:00\""))
         assertTrue(jsonCrear.contains("\"pasajeroIds\":[1,2]"))
 
+        val crearConComunaNueva = CrearTrasladoRequest(
+            origen = UbicacionRequestDto(comuna = "Ñuñoa", direccion = "Av. Irarrázaval 1500"),
+            destino = UbicacionRequestDto(comuna = "Las Condes", direccion = "Av. Apoquindo 4500"),
+            fechaHoraViaje = "2026-10-20T08:30:00-03:00",
+            fechaHoraTerminoEstimado = "2026-10-20T09:30:00-03:00",
+            numeroVuelo = null,
+            pasajeroIds = listOf(1L)
+        )
+        val jsonCrearComunaNueva = gson.toJson(crearConComunaNueva)
+        assertTrue(jsonCrearComunaNueva.contains("\"comuna\":\"Ñuñoa\""))
+        assertTrue(jsonCrearComunaNueva.contains("\"comuna\":\"Las Condes\""))
+        assertTrue(!jsonCrearComunaNueva.contains("\"comunaId\""))
+
+        val editarMixto = EditarTrasladoRequest(
+            origen = UbicacionRequestDto(comunaId = 15L, direccion = "Providencia 1234"),
+            destino = UbicacionRequestDto(comuna = "Puerto Varas", direccion = "Costanera 500"),
+            fechaHoraViaje = "2026-10-20T08:30:00-03:00",
+            fechaHoraTerminoEstimado = "2026-10-20T09:30:00-03:00",
+            numeroVuelo = null,
+            motivo = "Cambio a comuna nueva"
+        )
+        val jsonEditarMixto = gson.toJson(editarMixto)
+        assertTrue(jsonEditarMixto.contains("\"comunaId\":15"))
+        assertTrue(jsonEditarMixto.contains("\"comuna\":\"Puerto Varas\""))
+
         val asignar = AsignarTrasladoRequest(conductorId = 15L, vehiculoId = 3L, motivo = "Reasignacion")
         val jsonAsignar = gson.toJson(asignar)
         assertTrue(jsonAsignar.contains("\"conductorId\":15"))

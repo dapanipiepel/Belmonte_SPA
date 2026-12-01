@@ -5,11 +5,31 @@ import com.google.gson.annotations.SerializedName
 import java.math.BigDecimal
 
 data class UbicacionRequestDto(
-    @SerializedName("comunaId") val comunaId: Long,
+    @SerializedName("comunaId") val comunaId: Long? = null,
+    @SerializedName("comuna") val comuna: String? = null,
+    @SerializedName("regionId") val regionId: Long? = null,
+    @SerializedName("region") val region: String? = null,
+    @SerializedName("pais") val pais: String? = null,
     @SerializedName("direccion") val direccion: String,
     @SerializedName("latitud") val latitud: Double? = null,
     @SerializedName("longitud") val longitud: Double? = null
-)
+) {
+    constructor(
+        comunaId: Long,
+        direccion: String,
+        latitud: Double? = null,
+        longitud: Double? = null
+    ) : this(
+        comunaId = comunaId,
+        comuna = null,
+        regionId = null,
+        region = null,
+        pais = null,
+        direccion = direccion,
+        latitud = latitud,
+        longitud = longitud
+    )
+}
 
 data class UbicacionResponseDto(
     @SerializedName("id") val id: Long? = null,

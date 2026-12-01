@@ -62,9 +62,11 @@ import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
+import com.example.proyectobelmonte1.view.components.CampoTextoConSugerencias
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaConAccion
 import com.example.proyectobelmonte1.view.components.EstadoListaVaciaFiltrada
+import com.example.proyectobelmonte1.view.components.EstadoSugerenciasComunas
 import com.example.proyectobelmonte1.view.components.FiltroEstadoTraslado
 import com.example.proyectobelmonte1.view.components.FormHelpers
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
@@ -107,9 +109,11 @@ fun SolicitanteScreen(
     }
     var duracionMinutos by rememberSaveable { mutableStateOf("60") }
 
-    var comunaOrigenId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var comunaOrigenTexto by rememberSaveable { mutableStateOf("") }
+    var comunaOrigenIdSeleccionada by rememberSaveable { mutableStateOf<Long?>(null) }
     var origen by rememberSaveable { mutableStateOf("") }
-    var comunaDestinoId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var comunaDestinoTexto by rememberSaveable { mutableStateOf("") }
+    var comunaDestinoIdSeleccionada by rememberSaveable { mutableStateOf<Long?>(null) }
     var destino by rememberSaveable { mutableStateOf("") }
     var numeroVuelo by rememberSaveable { mutableStateOf("") }
     var mensajeLocal by rememberSaveable { mutableStateOf("") }
@@ -117,6 +121,13 @@ fun SolicitanteScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
 
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("SOLICITANTE") }
+
+    val sugerenciasComunaOrigen = remember(viajeViewModel.comunas, comunaOrigenTexto) {
+        FormHelpers.sugerenciasComunas(viajeViewModel.comunas, comunaOrigenTexto)
+    }
+    val sugerenciasComunaDestino = remember(viajeViewModel.comunas, comunaDestinoTexto) {
+        FormHelpers.sugerenciasComunas(viajeViewModel.comunas, comunaDestinoTexto)
+    }
 
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos()
@@ -128,20 +139,6 @@ fun SolicitanteScreen(
         if (viajeViewModel.mensajeEventId > 0L && viajeViewModel.mensaje.isNotBlank()) {
             snackbarHostState.showSnackbar(viajeViewModel.mensaje)
         }
-    }
-
-    LaunchedEffect(viajeViewModel.comunas) {
-        val ids = viajeViewModel.comunas.map { it.idComuna }
-        comunaOrigenId = FormHelpers.resolverIdSeleccionado(
-            actual = comunaOrigenId,
-            idsDisponibles = ids
-        )
-        val preferidaDestino = ids.getOrNull(1) ?: ids.firstOrNull()
-        comunaDestinoId = FormHelpers.resolverIdSeleccionado(
-            actual = comunaDestinoId,
-            idsDisponibles = ids,
-            preferido = preferidaDestino
-        )
     }
 
     Scaffold(
@@ -186,7 +183,7 @@ fun SolicitanteScreen(
                 TextButton(
                     onClick = {
                         viajeViewModel.cargarDatos()
-                        if (viajeViewModel.comunas.isEmpty()) {
+                        if (!viajeViewModel.cargandoComunas) {
                             viajeViewModel.cargarComunas()
                         }
                         if (viajeViewModel.paises.isEmpty() ||
@@ -385,13 +382,29 @@ fun SolicitanteScreen(
                     style = MaterialTheme.typography.titleMedium
                 )
 
-                SelectorDropdown(
+                EstadoSugerenciasComunas(
+                    comunasVacias = viajeViewModel.comunas.isEmpty(),
+                    cargandoComunas = viajeViewModel.cargandoComunas,
+                    errorComunas = viajeViewModel.errorComunas,
+                    habilitarReintento = !viajeViewModel.cargando,
+                    onReintentar = { viajeViewModel.cargarComunas() }
+                )
+
+                CampoTextoConSugerencias(
                     label = "Comuna de origen",
-                    items = viajeViewModel.comunas,
-                    selectedItem = viajeViewModel.comunas.find { it.idComuna == comunaOrigenId },
-                    itemLabel = { FormHelpers.etiquetaComuna(it) },
-                    onSelect = { comunaOrigenId = it.idComuna },
-                    emptyText = "Cargando comunas...",
+                    value = comunaOrigenTexto,
+                    onValueChange = {
+                        comunaOrigenTexto = it
+                        comunaOrigenIdSeleccionada = null
+                    },
+                    suggestions = sugerenciasComunaOrigen,
+                    suggestionLabel = { FormHelpers.etiquetaComuna(it) },
+                    onSelectSuggestion = {
+                        comunaOrigenTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
+                        comunaOrigenIdSeleccionada = it.idComuna
+                    },
+                    placeholder = "Ej.: Providencia, Las Condes",
+                    maxLength = FormHelpers.MAX_COMUNA_LENGTH,
                     enabled = !viajeViewModel.cargando
                 )
 
@@ -404,13 +417,21 @@ fun SolicitanteScreen(
                     singleLine = true
                 )
 
-                SelectorDropdown(
+                CampoTextoConSugerencias(
                     label = "Comuna de destino",
-                    items = viajeViewModel.comunas,
-                    selectedItem = viajeViewModel.comunas.find { it.idComuna == comunaDestinoId },
-                    itemLabel = { FormHelpers.etiquetaComuna(it) },
-                    onSelect = { comunaDestinoId = it.idComuna },
-                    emptyText = "Cargando comunas...",
+                    value = comunaDestinoTexto,
+                    onValueChange = {
+                        comunaDestinoTexto = it
+                        comunaDestinoIdSeleccionada = null
+                    },
+                    suggestions = sugerenciasComunaDestino,
+                    suggestionLabel = { FormHelpers.etiquetaComuna(it) },
+                    onSelectSuggestion = {
+                        comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
+                        comunaDestinoIdSeleccionada = it.idComuna
+                    },
+                    placeholder = "Ej.: Pudahuel, Santiago",
+                    maxLength = FormHelpers.MAX_COMUNA_LENGTH,
                     enabled = !viajeViewModel.cargando
                 )
 
@@ -423,15 +444,6 @@ fun SolicitanteScreen(
                     singleLine = true
                 )
 
-                if (viajeViewModel.comunas.isEmpty()) {
-                    TextButton(
-                        onClick = { viajeViewModel.cargarComunas() },
-                        enabled = !viajeViewModel.cargando
-                    ) {
-                        Text("Reintentar carga de comunas")
-                    }
-                }
-
                 OutlinedTextField(
                     value = numeroVuelo,
                     onValueChange = { numeroVuelo = it.take(FormHelpers.MAX_NUMERO_VUELO_LENGTH) },
@@ -443,8 +455,8 @@ fun SolicitanteScreen(
                 Button(
                     onClick = {
                         val ids = pasajerosSeleccionados.map { it.idPasajero }.distinct()
-                        val cOrigen = comunaOrigenId
-                        val cDestino = comunaDestinoId
+                        val cOrigen = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto)
+                        val cDestino = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto)
                         val minutos = duracionMinutos.trim().toLongOrNull() ?: 0L
                         val fechaSel = fechaSeleccionada
                         val horaSel = horaSeleccionada
@@ -458,8 +470,11 @@ fun SolicitanteScreen(
 
                         when {
                             ids.isEmpty() -> mensajeLocal = "Selecciona o crea al menos un pasajero."
-                            cOrigen == null || cDestino == null ->
-                                mensajeLocal = "Selecciona las comunas de origen y destino."
+                            cOrigen.isBlank() || cDestino.isBlank() ->
+                                mensajeLocal = "Ingresa o selecciona las comunas de origen y destino."
+                            cOrigen.length > FormHelpers.MAX_COMUNA_LENGTH ||
+                                cDestino.length > FormHelpers.MAX_COMUNA_LENGTH ->
+                                mensajeLocal = "El nombre de la comuna no puede superar ${FormHelpers.MAX_COMUNA_LENGTH} caracteres."
                             origen.isBlank() || destino.isBlank() ->
                                 mensajeLocal = "Completa las direcciones de origen y destino."
                             fechaSel == null || horaSel == null ->
@@ -475,11 +490,11 @@ fun SolicitanteScreen(
                                     val coordsDestino = buscarCoordenadas(context, destino.trim())
 
                                     viajeViewModel.crearTraslado(
-                                        comunaOrigenId = cOrigen,
+                                        comunaOrigenTexto = cOrigen,
                                         origenDireccion = origen.trim(),
                                         latOrigen = coordsOrigen?.first,
                                         lngOrigen = coordsOrigen?.second,
-                                        comunaDestinoId = cDestino,
+                                        comunaDestinoTexto = cDestino,
                                         destinoDireccion = destino.trim(),
                                         latDestino = coordsDestino?.first,
                                         lngDestino = coordsDestino?.second,
@@ -487,10 +502,16 @@ fun SolicitanteScreen(
                                         fechaHoraTerminoEstimado = fechasIso.second,
                                         pasajeroIds = ids,
                                         numeroVuelo = FormHelpers.sanitizarNumeroVuelo(numeroVuelo),
+                                        comunaOrigenIdPreferida = comunaOrigenIdSeleccionada,
+                                        comunaDestinoIdPreferida = comunaDestinoIdSeleccionada,
                                         onSuccess = {
                                             pasajerosSeleccionados = emptyList()
                                             busquedaPasajero = ""
+                                            comunaOrigenTexto = ""
+                                            comunaOrigenIdSeleccionada = null
                                             origen = ""
+                                            comunaDestinoTexto = ""
+                                            comunaDestinoIdSeleccionada = null
                                             destino = ""
                                             numeroVuelo = ""
                                             mensajeLocal = ""

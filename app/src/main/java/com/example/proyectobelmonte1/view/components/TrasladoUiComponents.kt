@@ -67,6 +67,7 @@ import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import java.time.LocalDate
 import java.time.LocalTime
@@ -706,7 +707,10 @@ fun FormularioEditarRutaTraslado(
     traslado: TrasladoResponse,
     comunas: List<ComunaDto>,
     cargando: Boolean,
-    onGuardar: (Long, String, Long, String, String, String, String?, String?) -> Unit,
+    cargandoComunas: Boolean = false,
+    errorComunas: String? = null,
+    onReintentarComunas: () -> Unit = {},
+    onGuardar: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?) -> Unit,
     onVolver: () -> Unit
 ) {
     val claveEstado = remember(
@@ -738,10 +742,28 @@ fun FormularioEditarRutaTraslado(
         FormHelpers.calcularDuracionMinutos(traslado.fechaHoraViaje, traslado.fechaHoraTerminoEstimado, 60L)
     }
 
-    var comunaOrigenId by rememberSaveable(claveEstado) { mutableStateOf(traslado.origen?.comunaId) }
+    var comunaOrigenTexto by rememberSaveable(claveEstado) {
+        mutableStateOf(
+            comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna.orEmpty()
+        )
+    }
+    var comunaOrigenIdSeleccionada by rememberSaveable(claveEstado) {
+        mutableStateOf(traslado.origen?.comunaId)
+    }
+    var comunaOrigenEditada by rememberSaveable(claveEstado) { mutableStateOf(false) }
     var nuevoOrigen by rememberSaveable(claveEstado) { mutableStateOf(traslado.origen?.direccionSegura.orEmpty()) }
-    var comunaDestinoId by rememberSaveable(claveEstado) { mutableStateOf(traslado.destino?.comunaId) }
+
+    var comunaDestinoTexto by rememberSaveable(claveEstado) {
+        mutableStateOf(
+            comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna.orEmpty()
+        )
+    }
+    var comunaDestinoIdSeleccionada by rememberSaveable(claveEstado) {
+        mutableStateOf(traslado.destino?.comunaId)
+    }
+    var comunaDestinoEditada by rememberSaveable(claveEstado) { mutableStateOf(false) }
     var nuevoDestino by rememberSaveable(claveEstado) { mutableStateOf(traslado.destino?.direccionSegura.orEmpty()) }
+
     var fechaSeleccionada by remember(claveEstado) { mutableStateOf(parsedInicial?.first ?: LocalDate.now()) }
     var horaSeleccionada by remember(claveEstado) { mutableStateOf(parsedInicial?.second ?: LocalTime.of(9, 0)) }
     var duracionMinutos by rememberSaveable(claveEstado) { mutableStateOf(duracionInicial.toString()) }
@@ -750,9 +772,25 @@ fun FormularioEditarRutaTraslado(
     var errorLocal by rememberSaveable(claveEstado) { mutableStateOf("") }
 
     LaunchedEffect(comunas, claveEstado) {
-        val ids = comunas.map { it.idComuna }
-        comunaOrigenId = FormHelpers.resolverIdSeleccionado(comunaOrigenId, ids, traslado.origen?.comunaId)
-        comunaDestinoId = FormHelpers.resolverIdSeleccionado(comunaDestinoId, ids, traslado.destino?.comunaId)
+        if (!comunaOrigenEditada && comunaOrigenTexto.isBlank()) {
+            comunas.find { it.idComuna == traslado.origen?.comunaId }?.let {
+                comunaOrigenTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
+                comunaOrigenIdSeleccionada = it.idComuna
+            }
+        }
+        if (!comunaDestinoEditada && comunaDestinoTexto.isBlank()) {
+            comunas.find { it.idComuna == traslado.destino?.comunaId }?.let {
+                comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
+                comunaDestinoIdSeleccionada = it.idComuna
+            }
+        }
+    }
+
+    val sugerenciasOrigen = remember(comunas, comunaOrigenTexto) {
+        FormHelpers.sugerenciasComunas(comunas, comunaOrigenTexto)
+    }
+    val sugerenciasDestino = remember(comunas, comunaDestinoTexto) {
+        FormHelpers.sugerenciasComunas(comunas, comunaDestinoTexto)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -766,13 +804,35 @@ fun FormularioEditarRutaTraslado(
             )
         }
 
-        SelectorDropdown(
+        EstadoSugerenciasComunas(
+            comunasVacias = comunas.isEmpty(),
+            cargandoComunas = cargandoComunas,
+            errorComunas = errorComunas,
+            habilitarReintento = !cargando,
+            onReintentar = onReintentarComunas
+        )
+
+        CampoTextoConSugerencias(
             label = "Comuna Origen",
-            items = comunas,
-            selectedItem = comunas.find { it.idComuna == comunaOrigenId },
-            itemLabel = { FormHelpers.etiquetaComuna(it) },
-            onSelect = { comunaOrigenId = it.idComuna },
-            emptyText = "Cargando comunas...",
+            value = comunaOrigenTexto,
+            onValueChange = { nuevo ->
+                comunaOrigenTexto = nuevo
+                comunaOrigenEditada = true
+                comunaOrigenIdSeleccionada = null
+            },
+            suggestions = sugerenciasOrigen,
+            suggestionLabel = { FormHelpers.etiquetaComuna(it) },
+            onSelectSuggestion = { comuna ->
+                comunaOrigenTexto = FormHelpers.normalizarTextoCatalogo(comuna.nombreComuna)
+                comunaOrigenEditada = true
+                comunaOrigenIdSeleccionada = comuna.idComuna
+            },
+            placeholder = if (!comunaOrigenEditada && traslado.origen?.comunaId != null && comunaOrigenTexto.isBlank()) {
+                "Comuna actual (#${traslado.origen.comunaId}) · escribe para cambiar"
+            } else {
+                "Ej.: Providencia, Las Condes"
+            },
+            maxLength = FormHelpers.MAX_COMUNA_LENGTH,
             enabled = !cargando
         )
 
@@ -783,13 +843,27 @@ fun FormularioEditarRutaTraslado(
             modifier = Modifier.fillMaxWidth()
         )
 
-        SelectorDropdown(
+        CampoTextoConSugerencias(
             label = "Comuna Destino",
-            items = comunas,
-            selectedItem = comunas.find { it.idComuna == comunaDestinoId },
-            itemLabel = { FormHelpers.etiquetaComuna(it) },
-            onSelect = { comunaDestinoId = it.idComuna },
-            emptyText = "Cargando comunas...",
+            value = comunaDestinoTexto,
+            onValueChange = { nuevo ->
+                comunaDestinoTexto = nuevo
+                comunaDestinoEditada = true
+                comunaDestinoIdSeleccionada = null
+            },
+            suggestions = sugerenciasDestino,
+            suggestionLabel = { FormHelpers.etiquetaComuna(it) },
+            onSelectSuggestion = { comuna ->
+                comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(comuna.nombreComuna)
+                comunaDestinoEditada = true
+                comunaDestinoIdSeleccionada = comuna.idComuna
+            },
+            placeholder = if (!comunaDestinoEditada && traslado.destino?.comunaId != null && comunaDestinoTexto.isBlank()) {
+                "Comuna actual (#${traslado.destino.comunaId}) · escribe para cambiar"
+            } else {
+                "Ej.: Pudahuel, Santiago"
+            },
+            maxLength = FormHelpers.MAX_COMUNA_LENGTH,
             enabled = !cargando
         )
 
@@ -850,31 +924,65 @@ fun FormularioEditarRutaTraslado(
         ) {
             Button(
                 onClick = {
-                    val cOrig = comunaOrigenId
-                    val cDest = comunaDestinoId
+                    val comunaOrigNorm = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto)
+                    val comunaDestNorm = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto)
+                    val idOrigActual = traslado.origen?.comunaId
+                    val idDestActual = traslado.destino?.comunaId
+                    val mantenerOrigId = !comunaOrigenEditada && comunaOrigNorm.isBlank() && idOrigActual != null
+                    val mantenerDestId = !comunaDestinoEditada && comunaDestNorm.isBlank() && idDestActual != null
                     val minutos = duracionMinutos.trim().toLongOrNull() ?: 0L
-                    val errorFechaHora = if (fechaHoraSinCambios) null else FormHelpers.validarFechaHoraFutura(fechaSeleccionada, horaSeleccionada)
+                    val errorFechaHoraGuardar = if (fechaHoraSinCambios) null else FormHelpers.validarFechaHoraFutura(fechaSeleccionada, horaSeleccionada)
                     val rangoIso = FormHelpers.construirRangoIsoConOffset(
                         fecha = fechaSeleccionada,
                         hora = horaSeleccionada,
                         duracionMinutos = minutos
                     )
                     when {
-                        cOrig == null || cDest == null ->
-                            errorLocal = "Selecciona las comunas de origen y destino."
+                        comunaOrigNorm.isBlank() && !mantenerOrigId ->
+                            errorLocal = "Ingresa o selecciona la comuna de origen."
+                        comunaOrigNorm.length > FormHelpers.MAX_COMUNA_LENGTH ->
+                            errorLocal = "La comuna de origen no puede superar ${FormHelpers.MAX_COMUNA_LENGTH} caracteres."
+                        comunaDestNorm.isBlank() && !mantenerDestId ->
+                            errorLocal = "Ingresa o selecciona la comuna de destino."
+                        comunaDestNorm.length > FormHelpers.MAX_COMUNA_LENGTH ->
+                            errorLocal = "La comuna de destino no puede superar ${FormHelpers.MAX_COMUNA_LENGTH} caracteres."
                         nuevoOrigen.isBlank() || nuevoDestino.isBlank() ->
                             errorLocal = "Completa las direcciones de origen y destino."
-                        errorFechaHora != null ->
-                            errorLocal = errorFechaHora
+                        errorFechaHoraGuardar != null ->
+                            errorLocal = errorFechaHoraGuardar
                         rangoIso == null ->
                             errorLocal = "La duración debe ser mayor a 0 minutos."
                         else -> {
                             errorLocal = ""
+                            val origenReq = if (mantenerOrigId) {
+                                UbicacionRequestDto(
+                                    comunaId = idOrigActual,
+                                    direccion = nuevoOrigen.trim()
+                                )
+                            } else {
+                                FormHelpers.construirUbicacionRequest(
+                                    comunaTexto = comunaOrigNorm,
+                                    comunasDisponibles = comunas,
+                                    direccion = nuevoOrigen.trim(),
+                                    comunaIdPreferida = comunaOrigenIdSeleccionada
+                                )
+                            }
+                            val destinoReq = if (mantenerDestId) {
+                                UbicacionRequestDto(
+                                    comunaId = idDestActual,
+                                    direccion = nuevoDestino.trim()
+                                )
+                            } else {
+                                FormHelpers.construirUbicacionRequest(
+                                    comunaTexto = comunaDestNorm,
+                                    comunasDisponibles = comunas,
+                                    direccion = nuevoDestino.trim(),
+                                    comunaIdPreferida = comunaDestinoIdSeleccionada
+                                )
+                            }
                             onGuardar(
-                                cOrig,
-                                nuevoOrigen.trim(),
-                                cDest,
-                                nuevoDestino.trim(),
+                                origenReq,
+                                destinoReq,
                                 rangoIso.first,
                                 rangoIso.second,
                                 FormHelpers.sanitizarNumeroVuelo(numeroVuelo),

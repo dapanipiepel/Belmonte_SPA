@@ -8,12 +8,17 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionResponseDto
 import com.example.proyectobelmonte1.ui.theme.ProyectoBelmonte1Theme
 import com.example.proyectobelmonte1.view.DialogoAltaVehiculo
 import com.example.proyectobelmonte1.view.TarjetaViajeConductor
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.FormularioCancelarTrasladoInline
+import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslado
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -148,5 +153,49 @@ class ComposeOfflineAndErrorUiTest {
         assertEquals("Toyota", capturadoMarca)
         assertEquals("Hiace GL", capturadoModelo)
         assertEquals("ABCD12", capturadaPatente)
+    }
+
+    @Test
+    fun formularioEditarRutaSinComunasNoSeBloqueaYPermiteEscribirComunasNuevas() {
+        var origenCapturado: UbicacionRequestDto? = null
+        var destinoCapturado: UbicacionRequestDto? = null
+
+        val trasladoBase = TrasladoResponse(
+            id = 55L,
+            origen = UbicacionResponseDto(1L, null, "Av. Providencia 100"),
+            destino = UbicacionResponseDto(2L, null, "Aeropuerto SCL"),
+            fechaHoraViaje = "2027-01-15T10:00:00-03:00",
+            fechaHoraTerminoEstimado = "2027-01-15T11:00:00-03:00",
+            estado = "PENDIENTE"
+        )
+
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                FormularioEditarRutaTraslado(
+                    traslado = trasladoBase,
+                    comunas = emptyList(),
+                    cargando = false,
+                    cargandoComunas = false,
+                    errorComunas = "Sin conexión al cargar comunas.",
+                    onGuardar = { orig, dest, _, _, _, _ ->
+                        origenCapturado = orig
+                        destinoCapturado = dest
+                    },
+                    onVolver = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Cargando comunas...").assertDoesNotExist()
+        composeRule.onNodeWithText("Comuna Origen").assertIsEnabled().performTextInput("Ñuñoa")
+        composeRule.onNodeWithText("Comuna Destino").assertIsEnabled().performTextInput("Las Condes")
+        composeRule.onNodeWithText("Guardar Ruta").assertIsEnabled().performClick()
+
+        assertNull(origenCapturado?.comunaId)
+        assertEquals("Ñuñoa", origenCapturado?.comuna)
+        assertEquals("Av. Providencia 100", origenCapturado?.direccion)
+        assertNull(destinoCapturado?.comunaId)
+        assertEquals("Las Condes", destinoCapturado?.comuna)
+        assertEquals("Aeropuerto SCL", destinoCapturado?.direccion)
     }
 }

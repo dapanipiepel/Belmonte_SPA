@@ -27,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
@@ -34,6 +35,7 @@ import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
 import com.example.proyectobelmonte1.data.remote.dto.MarcaVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.ModeloVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
+import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
@@ -52,6 +54,7 @@ import java.util.Locale
 object FormHelpers {
 
     const val MAX_NUMERO_VUELO_LENGTH = 30
+    const val MAX_COMUNA_LENGTH = 100
     const val MAX_TIPO_VEHICULO_LENGTH = 100
     const val MAX_MARCA_VEHICULO_LENGTH = 50
     const val MAX_MODELO_VEHICULO_LENGTH = 50
@@ -368,6 +371,54 @@ object FormHelpers {
         return if (!region.isNullOrBlank()) "${c.nombreComuna} ($region)" else c.nombreComuna
     }
 
+    fun sugerenciasComunas(
+        comunas: List<ComunaDto>,
+        consulta: String
+    ): List<ComunaDto> = filtrarSugerenciasTexto(
+        sugerencias = comunas,
+        consulta = consulta,
+        textoPrincipal = { it.nombreComuna },
+        textoExtra = { it.nombreRegion }
+    )
+
+    /**
+     * Construye [UbicacionRequestDto] alineado con el contrato de viajes-service:
+     * referencia por [UbicacionRequestDto.comunaId] cuando coincide con una comuna existente
+     * y envía [UbicacionRequestDto.comuna] normalizado para resolución/creación automática
+     * cuando se ingresa una comuna nueva o la base está vacía.
+     */
+    fun construirUbicacionRequest(
+        comunaTexto: String,
+        comunasDisponibles: List<ComunaDto>,
+        direccion: String,
+        latitud: Double? = null,
+        longitud: Double? = null,
+        comunaIdPreferida: Long? = null
+    ): UbicacionRequestDto {
+        val comunaNorm = normalizarTextoCatalogo(comunaTexto)
+        val dirNorm = direccion.trim()
+        val coordsValidas = latitud != null && longitud != null
+
+        val coincideConTexto: (ComunaDto) -> Boolean = { c ->
+            normalizarTextoCatalogo(c.nombreComuna).equals(comunaNorm, ignoreCase = true) ||
+                normalizarTextoCatalogo(etiquetaComuna(c)).equals(comunaNorm, ignoreCase = true)
+        }
+
+        val comunaExistente = comunaIdPreferida
+            ?.let { idPref ->
+                comunasDisponibles.firstOrNull { it.idComuna == idPref && coincideConTexto(it) }
+            }
+            ?: comunasDisponibles.firstOrNull(coincideConTexto)
+
+        return UbicacionRequestDto(
+            comunaId = comunaExistente?.idComuna,
+            comuna = if (comunaExistente == null) comunaNorm else null,
+            direccion = dirNorm,
+            latitud = if (coordsValidas) latitud else null,
+            longitud = if (coordsValidas) longitud else null
+        )
+    }
+
     /**
      * Valida si la combinación de fecha y hora seleccionada es futura respecto al momento actual.
      * Devuelve mensaje de error claro si es inválida, o null si es válida.
@@ -534,6 +585,55 @@ fun <T> CampoTextoConSugerencias(
                     contentPadding = ExposedDropdownMenuDefaults.ItemContentPadding
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun EstadoSugerenciasComunas(
+    comunasVacias: Boolean,
+    cargandoComunas: Boolean,
+    errorComunas: String?,
+    habilitarReintento: Boolean,
+    onReintentar: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when {
+        cargandoComunas -> {
+            Text(
+                text = "Cargando sugerencias de comunas en segundo plano. Puedes escribir la comuna libremente.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = modifier
+            )
+        }
+        !errorComunas.isNullOrBlank() -> {
+            Row(
+                modifier = modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "No se pudieron cargar las sugerencias de comunas; puedes escribir la comuna manualmente.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onReintentar,
+                    enabled = habilitarReintento
+                ) {
+                    Text("Reintentar")
+                }
+            }
+        }
+        comunasVacias -> {
+            Text(
+                text = "Sin comunas previas: escribe la comuna y se registrará automáticamente.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = modifier
+            )
         }
     }
 }

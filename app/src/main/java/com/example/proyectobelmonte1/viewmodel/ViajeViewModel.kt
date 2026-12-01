@@ -112,6 +112,15 @@ class ViajeViewModel(
     var comunas by mutableStateOf<List<ComunaDto>>(emptyList())
         private set
 
+    var cargandoComunas by mutableStateOf(false)
+        private set
+
+    var errorComunas by mutableStateOf<String?>(null)
+        private set
+
+    private var comunasJob: Job? = null
+    private var comunasSeq: Long = 0L
+
     var empresas by mutableStateOf<List<EmpresaResumenDto>>(emptyList())
         private set
 
@@ -424,7 +433,12 @@ class ViajeViewModel(
         trasladoDetalle = null
         viajesLocales = emptyList()
         vehiculos = emptyList()
+        comunasJob?.cancel()
+        comunasJob = null
+        comunasSeq++
         comunas = emptyList()
+        cargandoComunas = false
+        errorComunas = null
         empresas = emptyList()
         paises = emptyList()
         tiposDocumento = emptyList()
@@ -714,14 +728,47 @@ class ViajeViewModel(
     }
 
     fun cargarComunas() {
-        viewModelScope.launch {
-            catalogoRepository?.let { repo ->
+        val repo = catalogoRepository ?: run {
+            cargandoComunas = false
+            return
+        }
+        comunasJob?.cancel()
+        val seq = ++comunasSeq
+        cargandoComunas = true
+        errorComunas = null
+        comunasJob = viewModelScope.launch {
+            try {
                 when (val res = repo.obtenerComunas()) {
-                    is Resultado.Exito -> comunas = res.datos
-                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                    is Resultado.ErrorNegocio -> if (!res.sesionExpirada) publicarMensaje(res.mensaje)
-                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                    is Resultado.Exito -> {
+                        if (seq == comunasSeq) {
+                            comunas = res.datos
+                            errorComunas = null
+                        }
+                    }
+                    is Resultado.ErrorRed -> {
+                        if (seq == comunasSeq) {
+                            errorComunas = res.mensaje
+                        }
+                    }
+                    is Resultado.ErrorNegocio -> {
+                        if (seq == comunasSeq && !res.sesionExpirada) {
+                            errorComunas = res.mensaje
+                        }
+                    }
+                    is Resultado.OperacionPendiente -> {
+                        if (seq == comunasSeq) {
+                            errorComunas = res.mensaje
+                        }
+                    }
+                    is Resultado.ResultadoIncierto -> {
+                        if (seq == comunasSeq) {
+                            errorComunas = res.mensaje
+                        }
+                    }
+                }
+            } finally {
+                if (seq == comunasSeq) {
+                    cargandoComunas = false
                 }
             }
         }
@@ -1028,11 +1075,11 @@ class ViajeViewModel(
     }
 
     fun crearTraslado(
-        comunaOrigenId: Long,
+        comunaOrigenTexto: String,
         origenDireccion: String,
         latOrigen: Double?,
         lngOrigen: Double?,
-        comunaDestinoId: Long,
+        comunaDestinoTexto: String,
         destinoDireccion: String,
         latDestino: Double?,
         lngDestino: Double?,
@@ -1040,49 +1087,59 @@ class ViajeViewModel(
         fechaHoraTerminoEstimado: String,
         pasajeroIds: List<Long>,
         numeroVuelo: String? = null,
+        comunaOrigenIdPreferida: Long? = null,
+        comunaDestinoIdPreferida: Long? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
             val session = sessionManager.esperarInicializacion()
             val ownerId = session?.idUsuario ?: 0L
             cargando = true
-            val req = CrearTrasladoRequest(
-                origen = UbicacionRequestDto(
-                    comunaId = comunaOrigenId,
-                    direccion = origenDireccion,
-                    latitud = if (latOrigen != null && lngOrigen != null) latOrigen else null,
-                    longitud = if (latOrigen != null && lngOrigen != null) lngOrigen else null
-                ),
-                destino = UbicacionRequestDto(
-                    comunaId = comunaDestinoId,
-                    direccion = destinoDireccion,
-                    latitud = if (latDestino != null && lngDestino != null) latDestino else null,
-                    longitud = if (latDestino != null && lngDestino != null) lngDestino else null
-                ),
-                fechaHoraViaje = fechaHoraViaje,
-                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
-                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
-                pasajeroIds = pasajeroIds.distinct()
-            )
-            when (val res = viajeRepository.crearTraslado(req)) {
-                is Resultado.Exito -> {
-                    aplicarTrasladoActualizado(res.datos, ownerId)
-                    publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
-                    if (ownerId > 0L) {
-                        cargarDatosInterno(ownerId = ownerId)
-                    }
-                    onSuccess()
-                }
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
-                    trasladoId = null,
-                    ownerId = ownerId,
-                    res = res
+            try {
+                val req = CrearTrasladoRequest(
+                    origen = FormHelpers.construirUbicacionRequest(
+                        comunaTexto = comunaOrigenTexto,
+                        comunasDisponibles = comunas,
+                        direccion = origenDireccion,
+                        latitud = latOrigen,
+                        longitud = lngOrigen,
+                        comunaIdPreferida = comunaOrigenIdPreferida
+                    ),
+                    destino = FormHelpers.construirUbicacionRequest(
+                        comunaTexto = comunaDestinoTexto,
+                        comunasDisponibles = comunas,
+                        direccion = destinoDireccion,
+                        latitud = latDestino,
+                        longitud = lngDestino,
+                        comunaIdPreferida = comunaDestinoIdPreferida
+                    ),
+                    fechaHoraViaje = fechaHoraViaje,
+                    fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                    numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
+                    pasajeroIds = pasajeroIds.distinct()
                 )
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                when (val res = viajeRepository.crearTraslado(req)) {
+                    is Resultado.Exito -> {
+                        aplicarTrasladoActualizado(res.datos, ownerId)
+                        publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
+                        cargarComunas()
+                        if (ownerId > 0L) {
+                            cargarDatosInterno(ownerId = ownerId)
+                        }
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                        trasladoId = null,
+                        ownerId = ownerId,
+                        res = res
+                    )
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 
@@ -1140,39 +1197,43 @@ class ViajeViewModel(
             val ownerId = session?.idUsuario ?: 0L
             val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
-            val req = EditarTrasladoRequest(
-                origen = origen,
-                destino = destino,
-                fechaHoraViaje = fechaHoraViaje,
-                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
-                numeroVuelo = numeroVuelo?.trim()?.ifBlank { null }?.take(30),
-                motivo = motivo?.trim()?.ifBlank { null }
-            )
-            when (val res = viajeRepository.editarRuta(trasladoId, req)) {
-                is Resultado.Exito -> {
-                    aplicarTrasladoActualizado(res.datos, ownerId)
-                    publicarMensaje("Ruta editada correctamente")
-                    if (ownerId > 0L) {
-                        cargarDatosInterno(
-                            ownerId = ownerId,
-                            incluirFlotaInactiva = esAdmin,
-                            cargarConductores = esAdmin
-                        )
-                    }
-                    onSuccess()
-                }
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
-                    trasladoId = trasladoId,
-                    ownerId = ownerId,
-                    res = res,
-                    incluirFlotaInactiva = esAdmin,
-                    cargarConductores = esAdmin
+            try {
+                val req = EditarTrasladoRequest(
+                    origen = origen,
+                    destino = destino,
+                    fechaHoraViaje = fechaHoraViaje,
+                    fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                    numeroVuelo = numeroVuelo?.trim()?.ifBlank { null }?.take(30),
+                    motivo = motivo?.trim()?.ifBlank { null }
                 )
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                when (val res = viajeRepository.editarRuta(trasladoId, req)) {
+                    is Resultado.Exito -> {
+                        aplicarTrasladoActualizado(res.datos, ownerId)
+                        publicarMensaje("Ruta editada correctamente")
+                        cargarComunas()
+                        if (ownerId > 0L) {
+                            cargarDatosInterno(
+                                ownerId = ownerId,
+                                incluirFlotaInactiva = esAdmin,
+                                cargarConductores = esAdmin
+                            )
+                        }
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                        trasladoId = trasladoId,
+                        ownerId = ownerId,
+                        res = res,
+                        incluirFlotaInactiva = esAdmin,
+                        cargarConductores = esAdmin
+                    )
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 
