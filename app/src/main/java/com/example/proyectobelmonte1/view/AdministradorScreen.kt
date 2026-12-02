@@ -76,9 +76,11 @@ import com.example.proyectobelmonte1.view.components.FormularioEditarRutaTraslad
 import com.example.proyectobelmonte1.view.components.SesionesActivasDialog
 import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacionesSiCorresponde
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
 import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
+import java.math.BigDecimal
 import java.time.LocalDate
 
 private enum class ModoAccionAdmin {
@@ -181,6 +183,16 @@ fun AdministradorScreen(
         trasladosFiltrados.filter { TrasladoUiRules.normalizarEstado(it.estadoSeguro) != "PENDIENTE" }
     }
     val hayFiltrosActivos = filtroEstado != FiltroEstadoTraslado.TODOS || consultaBusqueda.isNotBlank()
+
+    LaunchedEffect(
+        trasladosFiltrados.map { it.id },
+        viajeViewModel.comunas.size,
+        viajeViewModel.vehiculos.size
+    ) {
+        trasladosFiltrados.forEach { t ->
+            viajeViewModel.asegurarEstimacionRuta(t)
+        }
+    }
 
     Scaffold(
         snackbarHost = {
@@ -582,7 +594,14 @@ fun AdministradorScreen(
                                     fechaInicio = "${v.fecha} ${v.hora}".trim(),
                                     pasajeros = v.pasajero,
                                     conductor = v.conductorId?.let { viajeViewModel.descripcionConductor(it) } ?: v.conductor,
-                                    vehiculo = v.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) }
+                                    vehiculo = v.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) },
+                                    distanciaKm = v.distanciaKm,
+                                    duracionEstimadaMinutos = v.duracionEstimadaMinutos,
+                                    montoCalculado = (v.montoPago ?: v.montoCalculado)?.let { BigDecimal.valueOf(it) },
+                                    estadoTraslado = v.estado.name,
+                                    estadoPago = v.estadoPago,
+                                    numeroBoleta = v.numeroBoleta,
+                                    fuenteRuta = v.fuenteRuta
                                 )
                                 OutlinedButton(
                                     onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${v.id}") },
@@ -635,6 +654,23 @@ fun AdministradorScreen(
                                 errorComunas = viajeViewModel.errorComunas,
                                 onReintentarComunas = { viajeViewModel.cargarComunas() },
                                 cargando = viajeViewModel.cargando,
+                                calculandoRuta = viajeViewModel.estaCalculandoRuta(t.id),
+                                estimacionParaVehiculo = { vId ->
+                                    viajeViewModel.previsualizarEstimacionParaVehiculo(t, vId)
+                                },
+                                onEstimarRuta = { origDir, origCom, latO, lngO, destDir, destCom, latD, lngD ->
+                                    viajeViewModel.estimarRutaLibre(
+                                        origenDireccion = origDir,
+                                        origenComuna = origCom,
+                                        latOrigen = latO,
+                                        lngOrigen = lngO,
+                                        destinoDireccion = destDir,
+                                        destinoComuna = destCom,
+                                        latDestino = latD,
+                                        lngDestino = lngD,
+                                        tipoVehiculo = viajeViewModel.tipoVehiculoPara(t.vehiculoId)
+                                    )
+                                },
                                 onAsignar = { conductorId, vehiculoId, motivo, onSuccess ->
                                     viajeViewModel.asignarConductor(
                                         trasladoId = t.id,
@@ -644,7 +680,7 @@ fun AdministradorScreen(
                                         onSuccess = onSuccess
                                     )
                                 },
-                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, estimacionEditada, onSuccess ->
                                     viajeViewModel.editarRuta(
                                         trasladoId = t.id,
                                         origen = origenUbicacion,
@@ -653,6 +689,7 @@ fun AdministradorScreen(
                                         fechaHoraTerminoEstimado = nuevaFechaTermino,
                                         numeroVuelo = nuevoVuelo,
                                         motivo = motivo,
+                                        estimacionRutaPrevia = estimacionEditada,
                                         onSuccess = onSuccess
                                     )
                                 },
@@ -716,6 +753,23 @@ fun AdministradorScreen(
                                 errorComunas = viajeViewModel.errorComunas,
                                 onReintentarComunas = { viajeViewModel.cargarComunas() },
                                 cargando = viajeViewModel.cargando,
+                                calculandoRuta = viajeViewModel.estaCalculandoRuta(t.id),
+                                estimacionParaVehiculo = { vId ->
+                                    viajeViewModel.previsualizarEstimacionParaVehiculo(t, vId)
+                                },
+                                onEstimarRuta = { origDir, origCom, latO, lngO, destDir, destCom, latD, lngD ->
+                                    viajeViewModel.estimarRutaLibre(
+                                        origenDireccion = origDir,
+                                        origenComuna = origCom,
+                                        latOrigen = latO,
+                                        lngOrigen = lngO,
+                                        destinoDireccion = destDir,
+                                        destinoComuna = destCom,
+                                        latDestino = latD,
+                                        lngDestino = lngD,
+                                        tipoVehiculo = viajeViewModel.tipoVehiculoPara(t.vehiculoId)
+                                    )
+                                },
                                 onReasignar = { conductorId, vehiculoId, motivo, onSuccess ->
                                     viajeViewModel.asignarConductor(
                                         trasladoId = t.id,
@@ -725,7 +779,7 @@ fun AdministradorScreen(
                                         onSuccess = onSuccess
                                     )
                                 },
-                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, onSuccess ->
+                                onEditarRuta = { origenUbicacion, destinoUbicacion, nuevaFechaInicio, nuevaFechaTermino, nuevoVuelo, motivo, estimacionEditada, onSuccess ->
                                     viajeViewModel.editarRuta(
                                         trasladoId = t.id,
                                         origen = origenUbicacion,
@@ -734,6 +788,7 @@ fun AdministradorScreen(
                                         fechaHoraTerminoEstimado = nuevaFechaTermino,
                                         numeroVuelo = nuevoVuelo,
                                         motivo = motivo,
+                                        estimacionRutaPrevia = estimacionEditada,
                                         onSuccess = onSuccess
                                     )
                                 },
@@ -835,8 +890,11 @@ private fun TarjetaAsignacionAdmin(
     errorComunas: String?,
     onReintentarComunas: () -> Unit,
     cargando: Boolean,
+    calculandoRuta: Boolean,
+    estimacionParaVehiculo: (Long?) -> EstimacionRuta,
+    onEstimarRuta: suspend (String, String?, Double?, Double?, String, String?, Double?, Double?) -> EstimacionRuta,
     onAsignar: (Long, Long, String?, () -> Unit) -> Unit,
-    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, () -> Unit) -> Unit,
+    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, EstimacionRuta?, () -> Unit) -> Unit,
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit
 ) {
@@ -872,7 +930,15 @@ private fun TarjetaAsignacionAdmin(
                 destino = destinoDisplay,
                 fechaInicio = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraViaje),
                 fechaTermino = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado),
-                pasajeros = pasajerosDisplay
+                pasajeros = pasajerosDisplay,
+                distanciaKm = traslado.distanciaKm,
+                duracionEstimadaMinutos = traslado.duracionEstimadaMinutos,
+                montoCalculado = traslado.montoVigente,
+                estadoTraslado = traslado.estadoSeguro,
+                estadoPago = traslado.estadoPagoNormalizado,
+                numeroBoleta = traslado.numeroBoleta,
+                fuenteRuta = traslado.fuenteRuta,
+                calculandoRuta = calculandoRuta
             )
 
             when (modoActivo) {
@@ -884,6 +950,8 @@ private fun TarjetaAsignacionAdmin(
                             vehiculosActivos = vehiculosActivos,
                             cargando = cargando,
                             esReasignacion = false,
+                            estimacionParaVehiculo = estimacionParaVehiculo,
+                            calculandoRuta = calculandoRuta,
                             onGuardar = { cId, vId, motivo, onSuccess ->
                                 onAsignar(cId, vId, motivo, onSuccess)
                             }
@@ -924,8 +992,9 @@ private fun TarjetaAsignacionAdmin(
                         cargandoComunas = cargandoComunas,
                         errorComunas = errorComunas,
                         onReintentarComunas = onReintentarComunas,
-                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
-                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo) {
+                        onEstimarRuta = onEstimarRuta,
+                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo, estimacionEditada ->
+                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo, estimacionEditada) {
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },
@@ -973,8 +1042,11 @@ private fun TarjetaGestionAdmin(
     errorComunas: String?,
     onReintentarComunas: () -> Unit,
     cargando: Boolean,
+    calculandoRuta: Boolean,
+    estimacionParaVehiculo: (Long?) -> EstimacionRuta,
+    onEstimarRuta: suspend (String, String?, Double?, Double?, String, String?, Double?, Double?) -> EstimacionRuta,
     onReasignar: (Long, Long, String?, () -> Unit) -> Unit,
-    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, () -> Unit) -> Unit,
+    onEditarRuta: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, EstimacionRuta?, () -> Unit) -> Unit,
     onCancelar: (String, () -> Unit) -> Unit,
     onVerDetalle: () -> Unit
 ) {
@@ -1039,7 +1111,15 @@ private fun TarjetaGestionAdmin(
                 fechaTermino = FormHelpers.formatearFechaHoraLocal(traslado.fechaHoraTerminoEstimado),
                 pasajeros = pasajerosDisplay,
                 conductor = descripcionConductor,
-                vehiculo = descripcionVehiculo
+                vehiculo = descripcionVehiculo,
+                distanciaKm = traslado.distanciaKm,
+                duracionEstimadaMinutos = traslado.duracionEstimadaMinutos,
+                montoCalculado = traslado.montoVigente,
+                estadoTraslado = traslado.estadoSeguro,
+                estadoPago = traslado.estadoPagoNormalizado,
+                numeroBoleta = traslado.numeroBoleta,
+                fuenteRuta = traslado.fuenteRuta,
+                calculandoRuta = calculandoRuta
             )
 
             when (modoActivo) {
@@ -1088,6 +1168,8 @@ private fun TarjetaGestionAdmin(
                         vehiculosActivos = vehiculosActivos,
                         cargando = cargando,
                         esReasignacion = true,
+                        estimacionParaVehiculo = estimacionParaVehiculo,
+                        calculandoRuta = calculandoRuta,
                         onGuardar = { cId, vId, motivo, onSuccess ->
                             onReasignar(cId, vId, motivo) {
                                 onSuccess()
@@ -1106,8 +1188,9 @@ private fun TarjetaGestionAdmin(
                         cargandoComunas = cargandoComunas,
                         errorComunas = errorComunas,
                         onReintentarComunas = onReintentarComunas,
-                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
-                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo) {
+                        onEstimarRuta = onEstimarRuta,
+                        onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo, estimacionEditada ->
+                            onEditarRuta(origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo, estimacionEditada) {
                                 modoActivo = ModoAccionAdmin.NINGUNO
                             }
                         },

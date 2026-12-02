@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.CheckCircle
@@ -41,9 +40,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.ruta.RutaTarifaCalculator
 import com.example.proyectobelmonte1.viewmodel.PagoWebpayPendiente
 import java.math.BigDecimal
 
@@ -139,12 +138,20 @@ fun TarjetaPagoWebpay(
     onConfirmarPago: (cancelado: Boolean) -> Unit,
     onDescartarPendiente: () -> Unit,
     onLimpiarError: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    montoCalculado: BigDecimal? = null,
+    distanciaKm: Double? = null,
+    duracionEstimadaMinutos: Int? = null,
+    fuenteRuta: String? = null,
+    calculandoRuta: Boolean = false,
+    onRecalcularRuta: (() -> Unit)? = null
 ) {
     val estadoPagoNorm = estadoPago?.trim()?.uppercase()?.ifBlank { null }
     val estaAprobado = estadoPagoNorm == "APROBADO"
     val estaRechazado = estadoPagoNorm == "RECHAZADO"
-    val esCancelado = TrasladoUiRules.normalizarEstado(estadoTraslado) == "CANCELADO"
+    val estadoTrasladoNorm = TrasladoUiRules.normalizarEstado(estadoTraslado)
+    val esCancelado = estadoTrasladoNorm == "CANCELADO"
+    val esFinalizado = estadoTrasladoNorm == "FINALIZADO"
     val puedeIniciar = TrasladoUiRules.puedePagarWebpay(
         rol = if (esAdministrador) "ADMINISTRADOR" else "",
         estado = estadoTraslado,
@@ -152,15 +159,11 @@ fun TarjetaPagoWebpay(
         modoOffline = modoOffline
     )
 
-    // Si no es administrador y no hay información de pago, no mostramos la tarjeta
-    if (!esAdministrador && estadoPagoNorm == null) return
+    val montoEfectivo = montoPago ?: montoCalculado
+    val montoParaCobro = montoCalculado ?: montoPago
 
-    var montoInput by rememberSaveable(trasladoId, montoPago?.toPlainString()) {
-        mutableStateOf(
-            montoPago?.stripTrailingZeros()?.toPlainString().orEmpty()
-        )
-    }
-    var errorValidacionLocal by rememberSaveable(trasladoId) { mutableStateOf("") }
+    // Si no es administrador y no hay información de tarifa ni de pago, no mostramos la tarjeta
+    if (!esAdministrador && estadoPagoNorm == null && montoEfectivo == null) return
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -176,13 +179,79 @@ fun TarjetaPagoWebpay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Pago Webpay y Boleta",
+                    text = if (esAdministrador) "Tarifa del Viaje y Pago Webpay" else "Tarifa y Estado de Cobro",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
                 )
                 if (estadoPagoNorm != null) {
                     BadgeEstadoPago(estadoPago = estadoPagoNorm)
+                }
+            }
+
+            // Bloque informativo de ruta y monto calculado por el sistema (solo lectura, sin campo editable)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (calculandoRuta && montoEfectivo == null) {
+                        Text(
+                            text = "Calculando distancia, tiempo estimado y tarifa de la ruta...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val resumenRuta = buildList {
+                            if (distanciaKm != null && distanciaKm > 0.0) {
+                                add("Distancia: ${RutaTarifaCalculator.formatearDistanciaKm(distanciaKm)}")
+                            }
+                            if (duracionEstimadaMinutos != null && duracionEstimadaMinutos > 0) {
+                                add("Tiempo est.: ${RutaTarifaCalculator.formatearDuracionMinutos(duracionEstimadaMinutos)}")
+                            }
+                        }.joinToString(" · ")
+
+                        if (resumenRuta.isNotBlank()) {
+                            Text(
+                                text = resumenRuta,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (estaAprobado) "Monto cobrado" else "Monto calculado del viaje",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = TrasladoUiRules.formatearMontoClp(montoEfectivo),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+
+                        Text(
+                            text = "${RutaTarifaCalculator.etiquetaFuente(fuenteRuta)} · ${
+                                TrasladoUiRules.estadoCobroViaje(estadoTraslado, estadoPagoNorm, numeroBoleta)
+                            }",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -253,9 +322,9 @@ fun TarjetaPagoWebpay(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
-                        if (montoPago != null) {
+                        if (montoEfectivo != null) {
                             Text(
-                                text = "Monto: ${TrasladoUiRules.formatearMontoClp(montoPago)}",
+                                text = "Monto: ${TrasladoUiRules.formatearMontoClp(montoEfectivo)}",
                                 color = Color(0xFFDCFCE7),
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -363,12 +432,19 @@ fun TarjetaPagoWebpay(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Puedes reintentar el pago iniciando una nueva sesión en Webpay integración.",
+                                text = "Puedes reintentar el pago iniciando una nueva sesión en Webpay integración con la tarifa calculada del viaje.",
                                 color = Color(0xFFFECACA),
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
                     }
+                } else if (esFinalizado) {
+                    Text(
+                        text = "Viaje finalizado y listo para cobrar con la tarifa calculada por el sistema.",
+                        color = MaterialTheme.colorScheme.secondary,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
 
                 if (modoOffline) {
@@ -379,48 +455,37 @@ fun TarjetaPagoWebpay(
                     )
                 }
 
-                if (errorValidacionLocal.isNotBlank()) {
+                if (montoParaCobro != null && montoParaCobro > BigDecimal.ZERO) {
+                    val montoFmt = TrasladoUiRules.formatearMontoClp(montoParaCobro)
+                    Button(
+                        onClick = { onIniciarPago(montoParaCobro) },
+                        enabled = puedeIniciar && !procesando && !calculandoRuta,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            when {
+                                procesando -> "Iniciando Webpay..."
+                                calculandoRuta -> "Calculando tarifa..."
+                                estaRechazado -> "Reintentar pago ($montoFmt) con Webpay"
+                                else -> "Pagar $montoFmt con Webpay (Integración)"
+                            }
+                        )
+                    }
+                } else if (!calculandoRuta) {
                     Text(
-                        text = errorValidacionLocal,
-                        color = MaterialTheme.colorScheme.error,
+                        text = "Aún no se dispone del monto calculado de la ruta para iniciar el cobro.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
-                }
-
-                OutlinedTextField(
-                    value = montoInput,
-                    onValueChange = { nuevo ->
-                        montoInput = nuevo.filter { it.isDigit() || it == '.' || it == ',' }
-                        if (errorValidacionLocal.isNotBlank()) errorValidacionLocal = ""
-                    },
-                    label = { Text("Monto a pagar (CLP)") },
-                    placeholder = { Text("Ej: 25000") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    enabled = puedeIniciar && !procesando,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Button(
-                    onClick = {
-                        val montoValido = TrasladoUiRules.validarMontoWebpay(montoInput)
-                        if (montoValido == null) {
-                            errorValidacionLocal = "Ingresa un monto válido mayor a 0."
-                        } else {
-                            errorValidacionLocal = ""
-                            onIniciarPago(montoValido)
+                    if (onRecalcularRuta != null) {
+                        OutlinedButton(
+                            onClick = onRecalcularRuta,
+                            enabled = !procesando,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Calcular tarifa desde ruta")
                         }
-                    },
-                    enabled = puedeIniciar && !procesando && montoInput.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        when {
-                            procesando -> "Iniciando Webpay..."
-                            estaRechazado -> "Reintentar pago con Webpay"
-                            else -> "Pagar con Webpay (Integración)"
-                        }
-                    )
+                    }
                 }
             }
         }

@@ -13,11 +13,13 @@ import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.EvaluarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import com.google.gson.Gson
 import retrofit2.Response
 import java.io.IOException
+import java.math.BigDecimal
 
 class ViajeRepository(
     private val viajeDao: ViajeDao,
@@ -57,6 +59,27 @@ class ViajeRepository(
         val targetOwner = if (viaje.ownerUserId > 0L) viaje.ownerUserId else ownerUserId
         if (targetOwner <= 0L) return -1L
         return viajeDao.insertarViaje(viaje.copy(ownerUserId = targetOwner))
+    }
+
+    suspend fun actualizarEstimacionRutaLocal(
+        trasladoId: Long,
+        estimacion: EstimacionRuta,
+        ownerUserId: Long = ownerUserIdProvider()
+    ) {
+        if (ownerUserId <= 0L || trasladoId <= 0L) return
+        val existente = viajeDao.obtenerViajePorId(ownerUserId, trasladoId) ?: return
+        viajeDao.insertarViaje(
+            existente.copy(
+                latitudOrigen = existente.latitudOrigen ?: estimacion.origenCoords?.latitud,
+                longitudOrigen = existente.longitudOrigen ?: estimacion.origenCoords?.longitud,
+                latitudDestino = existente.latitudDestino ?: estimacion.destinoCoords?.latitud,
+                longitudDestino = existente.longitudDestino ?: estimacion.destinoCoords?.longitud,
+                distanciaKm = estimacion.distanciaKm,
+                duracionEstimadaMinutos = estimacion.duracionMinutos,
+                montoCalculado = estimacion.montoCalculado.toDouble(),
+                fuenteRuta = estimacion.fuente.codigo
+            )
+        )
     }
 
     suspend fun limpiarCacheUsuario(ownerUserId: Long = ownerUserIdProvider()) {
@@ -186,9 +209,19 @@ class ViajeRepository(
         conductorId: Long,
         vehiculoId: Long,
         motivo: String? = null,
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        distanciaKm: Double? = null,
+        duracionEstimadaMinutos: Int? = null,
+        montoEstimado: BigDecimal? = null
     ): Resultado<TrasladoResponse> {
-        val request = AsignarTrasladoRequest(conductorId, vehiculoId, motivo)
+        val request = AsignarTrasladoRequest(
+            conductorId = conductorId,
+            vehiculoId = vehiculoId,
+            motivo = motivo,
+            distanciaKm = distanciaKm,
+            duracionEstimadaMinutos = duracionEstimadaMinutos,
+            montoEstimado = montoEstimado
+        )
         val intentKey = "traslado:asignacion:$trasladoId:${request.hashCode()}"
         return ejecutarMutacionIdempotente(
             tipoOperacion = "asignacion",
@@ -216,9 +249,18 @@ class ViajeRepository(
         trasladoId: Long,
         nuevoEstado: String,
         motivo: String? = null,
-        idempotencyKey: String? = null
+        idempotencyKey: String? = null,
+        distanciaKm: Double? = null,
+        duracionEstimadaMinutos: Int? = null,
+        montoEstimado: BigDecimal? = null
     ): Resultado<TrasladoResponse> {
-        val request = CambiarEstadoTrasladoRequest(nuevoEstado, motivo)
+        val request = CambiarEstadoTrasladoRequest(
+            estado = nuevoEstado,
+            motivo = motivo,
+            distanciaKm = distanciaKm,
+            duracionEstimadaMinutos = duracionEstimadaMinutos,
+            montoEstimado = montoEstimado
+        )
         val intentKey = "traslado:estado:$trasladoId:${request.hashCode()}"
         return ejecutarMutacionIdempotente(
             tipoOperacion = "estado",
@@ -487,6 +529,10 @@ fun TrasladoResponse.aViaje(ownerUserId: Long = 0L): Viaje {
         cantidadPasajeros = pasajerosSeguros.size.coerceAtLeast(1),
         conductorId = conductorId,
         vehiculoId = vehiculoId,
+        distanciaKm = distanciaKm,
+        duracionEstimadaMinutos = duracionEstimadaMinutos,
+        montoCalculado = montoCalculado?.toDouble(),
+        fuenteRuta = fuenteRuta,
         estadoPago = estadoPagoNormalizado,
         numeroBoleta = numeroBoleta,
         fechaPago = fechaPago,

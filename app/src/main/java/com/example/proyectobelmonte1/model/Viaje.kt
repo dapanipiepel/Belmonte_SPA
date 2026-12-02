@@ -24,6 +24,11 @@ data class Viaje(
     val cantidadPasajeros: Int = 1,
     val conductorId: Long? = null,
     val vehiculoId: Long? = null,
+    // Datos automáticos de ruta y tarifa calculada del viaje
+    val distanciaKm: Double? = null,
+    val duracionEstimadaMinutos: Int? = null,
+    val montoCalculado: Double? = null,
+    val fuenteRuta: String? = null,
     // Resumen no sensible del pago (nunca persistir token transitorio de Webpay)
     val estadoPago: String? = null,
     val numeroBoleta: String? = null,

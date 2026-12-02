@@ -3,6 +3,9 @@ package com.example.proyectobelmonte1.view.components
 import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
 import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.ruta.Coordenadas
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
+import com.example.proyectobelmonte1.data.ruta.RutaTarifaCalculator
 import com.example.proyectobelmonte1.model.EstadoViaje
 import com.example.proyectobelmonte1.model.Viaje
 import java.math.BigDecimal
@@ -68,6 +71,10 @@ data class DatosDetalleTrasladoResuelto(
     val vehiculo: String,
     val numeroVuelo: String?,
     val desdeCacheOffline: Boolean,
+    val distanciaKm: Double? = null,
+    val duracionEstimadaMinutos: Int? = null,
+    val montoCalculado: BigDecimal? = null,
+    val fuenteRuta: String? = null,
     val estadoPago: String? = null,
     val numeroBoleta: String? = null,
     val fechaPago: String? = null,
@@ -79,7 +86,10 @@ data class DatosDetalleTrasladoResuelto(
     val fechaEvaluacion: String? = null,
     val promedioCalificacionConductor: Double? = null,
     val totalEvaluacionesConductor: Int? = null
-)
+) {
+    val montoVigente: BigDecimal?
+        get() = montoPago ?: montoCalculado
+}
 
 object TrasladoUiRules {
 
@@ -507,6 +517,62 @@ object TrasladoUiRules {
         return "★ $promedioFmt ($totalEvaluaciones $sufijo)"
     }
 
+    fun estadoCobroViaje(
+        estadoTraslado: String?,
+        estadoPago: String?,
+        numeroBoleta: String? = null
+    ): String {
+        val estadoNorm = normalizarEstado(estadoTraslado)
+        val pagoNorm = estadoPago?.trim()?.uppercase()?.ifBlank { null }
+        return when {
+            pagoNorm == "APROBADO" -> if (!numeroBoleta.isNullOrBlank()) {
+                "Pagado · Boleta $numeroBoleta"
+            } else {
+                "Pagado · Webpay aprobado"
+            }
+            pagoNorm == "RECHAZADO" -> "Pago rechazado · Pendiente de reintento"
+            estadoNorm == "CANCELADO" -> "Cancelado · Sin cobro"
+            estadoNorm == "FINALIZADO" -> "Viaje finalizado · Pendiente de cobro"
+            estadoNorm == "EN_CURSO" -> "En curso · Cobro pendiente"
+            estadoNorm == "ASIGNADO" -> "Asignado · Tarifa calculada"
+            else -> "Tarifa estimada según ruta"
+        }
+    }
+
+    fun aplicarEstimacionRutaEnTraslado(
+        traslado: TrasladoResponse,
+        estimacion: EstimacionRuta
+    ): TrasladoResponse {
+        val origenActualizado = traslado.origen?.let { orig ->
+            if (orig.latitud == null && orig.longitud == null && estimacion.origenCoords != null) {
+                orig.copy(
+                    latitud = estimacion.origenCoords.latitud,
+                    longitud = estimacion.origenCoords.longitud
+                )
+            } else {
+                orig
+            }
+        }
+        val destinoActualizado = traslado.destino?.let { dest ->
+            if (dest.latitud == null && dest.longitud == null && estimacion.destinoCoords != null) {
+                dest.copy(
+                    latitud = estimacion.destinoCoords.latitud,
+                    longitud = estimacion.destinoCoords.longitud
+                )
+            } else {
+                dest
+            }
+        }
+        return traslado.copy(
+            origen = origenActualizado,
+            destino = destinoActualizado,
+            distanciaKm = traslado.distanciaKm ?: estimacion.distanciaKm,
+            duracionEstimadaMinutos = traslado.duracionEstimadaMinutos ?: estimacion.duracionMinutos,
+            montoCalculado = traslado.montoCalculado ?: estimacion.montoCalculado,
+            fuenteRuta = traslado.fuenteRuta ?: estimacion.fuente.codigo
+        )
+    }
+
     fun aplicarPagoEnTraslado(
         traslado: TrasladoResponse,
         pago: ConfirmarWebpayResponse
@@ -583,6 +649,34 @@ object TrasladoUiRules {
                 traslado.promedioCalificacionConductor,
                 traslado.totalEvaluacionesConductor
             )
+            val estimacionRespaldo = if (
+                traslado.distanciaKm == null ||
+                traslado.duracionEstimadaMinutos == null ||
+                traslado.montoCalculado == null
+            ) {
+                val origCoords = if (traslado.origen?.latitud != null && traslado.origen.longitud != null) {
+                    Coordenadas(traslado.origen.latitud, traslado.origen.longitud).takeIf { it.sonValidas }
+                } else {
+                    null
+                }
+                val destCoords = if (traslado.destino?.latitud != null && traslado.destino.longitud != null) {
+                    Coordenadas(traslado.destino.latitud, traslado.destino.longitud).takeIf { it.sonValidas }
+                } else {
+                    null
+                }
+                if (origCoords != null && destCoords != null) {
+                    RutaTarifaCalculator.estimarRutaDesdeCoordenadas(origCoords, destCoords)
+                } else {
+                    RutaTarifaCalculator.estimarRutaDesdeHorario(
+                        fechaHoraViaje = traslado.fechaHoraViaje,
+                        fechaHoraTerminoEstimado = traslado.fechaHoraTerminoEstimado,
+                        mismaComuna = traslado.origen?.comunaId != null &&
+                            traslado.origen.comunaId == traslado.destino?.comunaId
+                    )
+                }
+            } else {
+                null
+            }
             return DatosDetalleTrasladoResuelto(
                 origenDireccionRaw = origRaw,
                 destinoDireccionRaw = destRaw,
@@ -601,6 +695,10 @@ object TrasladoUiRules {
                 vehiculo = descripcionVehiculo(traslado.vehiculoId),
                 numeroVuelo = traslado.numeroVuelo?.trim()?.ifBlank { null },
                 desdeCacheOffline = false,
+                distanciaKm = traslado.distanciaKm ?: estimacionRespaldo?.distanciaKm,
+                duracionEstimadaMinutos = traslado.duracionEstimadaMinutos ?: estimacionRespaldo?.duracionMinutos,
+                montoCalculado = traslado.montoCalculado ?: estimacionRespaldo?.montoCalculado,
+                fuenteRuta = traslado.fuenteRuta ?: estimacionRespaldo?.fuente?.codigo,
                 estadoPago = traslado.estadoPagoNormalizado,
                 numeroBoleta = traslado.numeroBoleta?.trim()?.ifBlank { null },
                 fechaPago = traslado.fechaPago?.trim()?.ifBlank { null },
@@ -622,6 +720,28 @@ object TrasladoUiRules {
             viajeLocal?.promedioCalificacionConductor,
             viajeLocal?.totalEvaluacionesConductor
         )
+        val estimacionLocal = if (
+            viajeLocal != null &&
+            (viajeLocal.distanciaKm == null || viajeLocal.duracionEstimadaMinutos == null || viajeLocal.montoCalculado == null)
+        ) {
+            val origCoords = if (viajeLocal.latitudOrigen != null && viajeLocal.longitudOrigen != null) {
+                Coordenadas(viajeLocal.latitudOrigen, viajeLocal.longitudOrigen).takeIf { it.sonValidas }
+            } else {
+                null
+            }
+            val destCoords = if (viajeLocal.latitudDestino != null && viajeLocal.longitudDestino != null) {
+                Coordenadas(viajeLocal.latitudDestino, viajeLocal.longitudDestino).takeIf { it.sonValidas }
+            } else {
+                null
+            }
+            if (origCoords != null && destCoords != null) {
+                RutaTarifaCalculator.estimarRutaDesdeCoordenadas(origCoords, destCoords)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         return DatosDetalleTrasladoResuelto(
             origenDireccionRaw = origLocal,
             destinoDireccionRaw = destLocal,
@@ -642,6 +762,10 @@ object TrasladoUiRules {
             vehiculo = viajeLocal?.vehiculoId?.let(descripcionVehiculo) ?: "Sin asignar",
             numeroVuelo = viajeLocal?.numeroVuelo?.trim()?.ifBlank { null },
             desdeCacheOffline = viajeLocal != null,
+            distanciaKm = viajeLocal?.distanciaKm ?: estimacionLocal?.distanciaKm,
+            duracionEstimadaMinutos = viajeLocal?.duracionEstimadaMinutos ?: estimacionLocal?.duracionMinutos,
+            montoCalculado = viajeLocal?.montoCalculado?.let { BigDecimal.valueOf(it) } ?: estimacionLocal?.montoCalculado,
+            fuenteRuta = viajeLocal?.fuenteRuta ?: estimacionLocal?.fuente?.codigo,
             estadoPago = viajeLocal?.estadoPago?.trim()?.uppercase()?.ifBlank { null },
             numeroBoleta = viajeLocal?.numeroBoleta?.trim()?.ifBlank { null },
             fechaPago = viajeLocal?.fechaPago?.trim()?.ifBlank { null },

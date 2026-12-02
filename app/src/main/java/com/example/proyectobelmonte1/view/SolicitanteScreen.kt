@@ -1,8 +1,5 @@
 package com.example.proyectobelmonte1.view
 
-import android.content.Context
-import android.location.Address
-import android.location.Geocoder
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -46,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -57,10 +53,12 @@ import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.PaisDto
 import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
 import com.example.proyectobelmonte1.navigation.Routes
 import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
+import com.example.proyectobelmonte1.view.components.BloqueResumenRutaYTarifa
 import com.example.proyectobelmonte1.view.components.BloqueRutaResumen
 import com.example.proyectobelmonte1.view.components.CampoTextoConSugerencias
 import com.example.proyectobelmonte1.view.components.EncabezadoTarjetaTraslado
@@ -77,12 +75,12 @@ import com.example.proyectobelmonte1.view.components.SolicitarPermisoNotificacio
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
-import java.util.Locale
-import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,7 +89,6 @@ fun SolicitanteScreen(
     viajeViewModel: ViajeViewModel = viewModel(),
     authViewModel: AuthViewModel = viewModel()
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var pasajerosSeleccionados by remember { mutableStateOf<List<PasajeroDto>>(emptyList()) }
@@ -107,7 +104,8 @@ fun SolicitanteScreen(
     var horaSeleccionada by remember {
         mutableStateOf<LocalTime?>(LocalTime.now().plusHours(1).withMinute(0).withSecond(0).withNano(0))
     }
-    var duracionMinutos by rememberSaveable { mutableStateOf("60") }
+    var duracionMinutos by rememberSaveable { mutableStateOf("45") }
+    var duracionEditadaManual by rememberSaveable { mutableStateOf(false) }
 
     var comunaOrigenTexto by rememberSaveable { mutableStateOf("") }
     var comunaOrigenIdSeleccionada by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -117,6 +115,8 @@ fun SolicitanteScreen(
     var destino by rememberSaveable { mutableStateOf("") }
     var numeroVuelo by rememberSaveable { mutableStateOf("") }
     var mensajeLocal by rememberSaveable { mutableStateOf("") }
+    var estimacionRutaActual by remember { mutableStateOf<EstimacionRuta?>(null) }
+    var calculandoRuta by remember { mutableStateOf(false) }
     var filtroEstado by rememberSaveable { mutableStateOf(FiltroEstadoTraslado.TODOS) }
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
 
@@ -133,6 +133,37 @@ fun SolicitanteScreen(
         viajeViewModel.cargarDatos()
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosPasajero()
+    }
+
+    LaunchedEffect(origen, comunaOrigenTexto, destino, comunaDestinoTexto) {
+        val origDir = origen.trim()
+        val destDir = destino.trim()
+        if (origDir.length < 4 || destDir.length < 4) {
+            estimacionRutaActual = null
+            return@LaunchedEffect
+        }
+        delay(650.milliseconds)
+        calculandoRuta = true
+        try {
+            val est = viajeViewModel.estimarRutaLibre(
+                origenDireccion = origDir,
+                origenComuna = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto).ifBlank { null },
+                destinoDireccion = destDir,
+                destinoComuna = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto).ifBlank { null }
+            )
+            estimacionRutaActual = est
+            if (!duracionEditadaManual) {
+                duracionMinutos = est.duracionMinutos.toString()
+            }
+        } finally {
+            calculandoRuta = false
+        }
+    }
+
+    LaunchedEffect(viajeViewModel.traslados.map { it.id }, viajeViewModel.comunas.size) {
+        viajeViewModel.traslados.forEach { t ->
+            viajeViewModel.asegurarEstimacionRuta(t)
+        }
     }
 
     LaunchedEffect(viajeViewModel.mensajeEventId) {
@@ -368,8 +399,14 @@ fun SolicitanteScreen(
 
                 OutlinedTextField(
                     value = duracionMinutos,
-                    onValueChange = { duracionMinutos = it.filter { ch -> ch.isDigit() } },
+                    onValueChange = {
+                        duracionMinutos = it.filter { ch -> ch.isDigit() }
+                        duracionEditadaManual = true
+                    },
                     label = { Text("Duración estimada (minutos)") },
+                    supportingText = {
+                        Text("Se rescata automáticamente al completar origen y destino.")
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
@@ -396,12 +433,14 @@ fun SolicitanteScreen(
                     onValueChange = {
                         comunaOrigenTexto = it
                         comunaOrigenIdSeleccionada = null
+                        duracionEditadaManual = false
                     },
                     suggestions = sugerenciasComunaOrigen,
                     suggestionLabel = { FormHelpers.etiquetaComuna(it) },
                     onSelectSuggestion = {
                         comunaOrigenTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
                         comunaOrigenIdSeleccionada = it.idComuna
+                        duracionEditadaManual = false
                     },
                     placeholder = "Ej.: Providencia, Las Condes",
                     maxLength = FormHelpers.MAX_COMUNA_LENGTH,
@@ -410,7 +449,10 @@ fun SolicitanteScreen(
 
                 OutlinedTextField(
                     value = origen,
-                    onValueChange = { origen = it },
+                    onValueChange = {
+                        origen = it
+                        duracionEditadaManual = false
+                    },
                     label = { Text("Dirección de origen") },
                     placeholder = { Text("Ej.: Av. Providencia 1234, Santiago") },
                     modifier = Modifier.fillMaxWidth(),
@@ -423,12 +465,14 @@ fun SolicitanteScreen(
                     onValueChange = {
                         comunaDestinoTexto = it
                         comunaDestinoIdSeleccionada = null
+                        duracionEditadaManual = false
                     },
                     suggestions = sugerenciasComunaDestino,
                     suggestionLabel = { FormHelpers.etiquetaComuna(it) },
                     onSelectSuggestion = {
                         comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
                         comunaDestinoIdSeleccionada = it.idComuna
+                        duracionEditadaManual = false
                     },
                     placeholder = "Ej.: Pudahuel, Santiago",
                     maxLength = FormHelpers.MAX_COMUNA_LENGTH,
@@ -437,12 +481,56 @@ fun SolicitanteScreen(
 
                 OutlinedTextField(
                     value = destino,
-                    onValueChange = { destino = it },
+                    onValueChange = {
+                        destino = it
+                        duracionEditadaManual = false
+                    },
                     label = { Text("Dirección de destino") },
                     placeholder = { Text("Ej.: Aeropuerto Pudahuel, Santiago") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+
+                if (estimacionRutaActual != null || calculandoRuta) {
+                    BloqueResumenRutaYTarifa(
+                        distanciaKm = estimacionRutaActual?.distanciaKm,
+                        duracionEstimadaMinutos = estimacionRutaActual?.duracionMinutos,
+                        montoCalculado = estimacionRutaActual?.montoCalculado,
+                        fuenteRuta = estimacionRutaActual?.fuente?.codigo,
+                        calculandoRuta = calculandoRuta,
+                        titulo = "Resumen estimado de ruta y tarifa",
+                        notaAdicional = "Monto referencial calculado automáticamente según ruta (puede ajustarse por categoría de vehículo al asignar)."
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val origDir = origen.trim()
+                        val destDir = destino.trim()
+                        if (origDir.isNotBlank() && destDir.isNotBlank()) {
+                            scope.launch {
+                                calculandoRuta = true
+                                try {
+                                    val est = viajeViewModel.estimarRutaLibre(
+                                        origenDireccion = origDir,
+                                        origenComuna = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto).ifBlank { null },
+                                        destinoDireccion = destDir,
+                                        destinoComuna = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto).ifBlank { null }
+                                    )
+                                    estimacionRutaActual = est
+                                    duracionMinutos = est.duracionMinutos.toString()
+                                    duracionEditadaManual = false
+                                } finally {
+                                    calculandoRuta = false
+                                }
+                            }
+                        }
+                    },
+                    enabled = !viajeViewModel.cargando && !calculandoRuta && origen.isNotBlank() && destino.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (calculandoRuta) "Calculando ruta..." else "Calcular distancia, tiempo y tarifa")
+                }
 
                 OutlinedTextField(
                     value = numeroVuelo,
@@ -485,25 +573,38 @@ fun SolicitanteScreen(
                                 mensajeLocal = "La duración estimada debe ser mayor a 0 minutos."
                             else -> {
                                 scope.launch {
-                                    mensajeLocal = "Buscando coordenadas opcionales..."
-                                    val coordsOrigen = buscarCoordenadas(context, origen.trim())
-                                    val coordsDestino = buscarCoordenadas(context, destino.trim())
+                                    mensajeLocal = "Calculando ruta y tarifa estimada..."
+                                    val estimacion = estimacionRutaActual ?: viajeViewModel.estimarRutaLibre(
+                                        origenDireccion = origen.trim(),
+                                        origenComuna = cOrigen,
+                                        destinoDireccion = destino.trim(),
+                                        destinoComuna = cDestino,
+                                        fechaHoraViaje = fechasIso.first,
+                                        fechaHoraTerminoEstimado = fechasIso.second
+                                    )
+                                    val minutosFinales = if (duracionEditadaManual) minutos else estimacion.duracionMinutos.toLong()
+                                    val rangoFinal = FormHelpers.construirRangoIsoConOffset(
+                                        fechaSel,
+                                        horaSel,
+                                        minutosFinales.coerceAtLeast(5L)
+                                    ) ?: fechasIso
 
                                     viajeViewModel.crearTraslado(
                                         comunaOrigenTexto = cOrigen,
                                         origenDireccion = origen.trim(),
-                                        latOrigen = coordsOrigen?.first,
-                                        lngOrigen = coordsOrigen?.second,
+                                        latOrigen = estimacion.origenCoords?.latitud,
+                                        lngOrigen = estimacion.origenCoords?.longitud,
                                         comunaDestinoTexto = cDestino,
                                         destinoDireccion = destino.trim(),
-                                        latDestino = coordsDestino?.first,
-                                        lngDestino = coordsDestino?.second,
-                                        fechaHoraViaje = fechasIso.first,
-                                        fechaHoraTerminoEstimado = fechasIso.second,
+                                        latDestino = estimacion.destinoCoords?.latitud,
+                                        lngDestino = estimacion.destinoCoords?.longitud,
+                                        fechaHoraViaje = rangoFinal.first,
+                                        fechaHoraTerminoEstimado = rangoFinal.second,
                                         pasajeroIds = ids,
                                         numeroVuelo = FormHelpers.sanitizarNumeroVuelo(numeroVuelo),
                                         comunaOrigenIdPreferida = comunaOrigenIdSeleccionada,
                                         comunaDestinoIdPreferida = comunaDestinoIdSeleccionada,
+                                        estimacionRutaPrevia = estimacion,
                                         onSuccess = {
                                             pasajerosSeleccionados = emptyList()
                                             busquedaPasajero = ""
@@ -514,6 +615,8 @@ fun SolicitanteScreen(
                                             comunaDestinoIdSeleccionada = null
                                             destino = ""
                                             numeroVuelo = ""
+                                            estimacionRutaActual = null
+                                            duracionEditadaManual = false
                                             mensajeLocal = ""
                                         }
                                     )
@@ -645,6 +748,13 @@ fun SolicitanteScreen(
                         },
                         vehiculo = t.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) },
                         estado = t.estadoSeguro,
+                        distanciaKm = t.distanciaKm,
+                        duracionEstimadaMinutos = t.duracionEstimadaMinutos,
+                        montoCalculado = t.montoVigente,
+                        estadoPago = t.estadoPagoNormalizado,
+                        numeroBoleta = t.numeroBoleta,
+                        fuenteRuta = t.fuenteRuta,
+                        calculandoRuta = viajeViewModel.estaCalculandoRuta(t.id),
                         evaluado = t.estaEvaluado,
                         calificacion = t.calificacion,
                         cargando = viajeViewModel.cargando,
@@ -706,7 +816,14 @@ fun SolicitanteScreen(
                                 fechaInicio = "${v.fecha} ${v.hora}".trim(),
                                 pasajeros = v.pasajero,
                                 conductor = v.conductorId?.let { viajeViewModel.descripcionConductor(it) } ?: v.conductor,
-                                vehiculo = v.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) }
+                                vehiculo = v.vehiculoId?.let { viajeViewModel.descripcionVehiculo(it) },
+                                distanciaKm = v.distanciaKm,
+                                duracionEstimadaMinutos = v.duracionEstimadaMinutos,
+                                montoCalculado = (v.montoPago ?: v.montoCalculado)?.let { BigDecimal.valueOf(it) },
+                                estadoTraslado = v.estado.name,
+                                estadoPago = v.estadoPago,
+                                numeroBoleta = v.numeroBoleta,
+                                fuenteRuta = v.fuenteRuta
                             )
                             OutlinedButton(
                                 onClick = { navController.navigate("${Routes.DETALLE_VIAJE}/${v.id}") },
@@ -798,6 +915,13 @@ private fun TarjetaSolicitudSolicitante(
     conductor: String?,
     vehiculo: String?,
     estado: String,
+    distanciaKm: Double? = null,
+    duracionEstimadaMinutos: Int? = null,
+    montoCalculado: BigDecimal? = null,
+    estadoPago: String? = null,
+    numeroBoleta: String? = null,
+    fuenteRuta: String? = null,
+    calculandoRuta: Boolean = false,
     evaluado: Boolean = false,
     calificacion: Int? = null,
     cargando: Boolean,
@@ -837,7 +961,15 @@ private fun TarjetaSolicitudSolicitante(
                 fechaTermino = fechaTermino,
                 pasajeros = pasajeros,
                 conductor = conductor,
-                vehiculo = vehiculo
+                vehiculo = vehiculo,
+                distanciaKm = distanciaKm,
+                duracionEstimadaMinutos = duracionEstimadaMinutos,
+                montoCalculado = montoCalculado,
+                estadoTraslado = estado,
+                estadoPago = estadoPago,
+                numeroBoleta = numeroBoleta,
+                fuenteRuta = fuenteRuta,
+                calculandoRuta = calculandoRuta
             )
 
             if (evaluado && calificacion != null) {
@@ -1061,41 +1193,4 @@ private fun DialogoAltaPasajero(
             }
         }
     )
-}
-
-@Suppress("DEPRECATION")
-private suspend fun buscarCoordenadas(
-    context: Context,
-    direccion: String
-): Pair<Double, Double>? {
-    if (!Geocoder.isPresent()) return null
-    return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        try {
-            val geocoder = Geocoder(context, Locale("es", "CL"))
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                suspendCancellableCoroutine { continuation ->
-                    geocoder.getFromLocationName(
-                        direccion,
-                        1,
-                        object : Geocoder.GeocodeListener {
-                            override fun onGeocode(addresses: MutableList<Address>) {
-                                val first = addresses.firstOrNull()
-                                if (continuation.isActive) {
-                                    continuation.resume(first?.let { Pair(it.latitude, it.longitude) })
-                                }
-                            }
-                            override fun onError(errorMessage: String?) {
-                                if (continuation.isActive) continuation.resume(null)
-                            }
-                        }
-                    )
-                }
-            } else {
-                val list = geocoder.getFromLocationName(direccion, 1)
-                list?.firstOrNull()?.let { Pair(it.latitude, it.longitude) }
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
 }

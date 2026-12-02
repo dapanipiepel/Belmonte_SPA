@@ -59,6 +59,7 @@ import com.example.proyectobelmonte1.view.components.TarjetaPagoWebpay
 import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.view.components.WebpayBrowserLauncher
 import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
+import com.example.proyectobelmonte1.view.components.abrirRutaCompletaMaps
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
 
 private enum class ModoAccionDetalle {
@@ -118,6 +119,21 @@ fun DetalleViajeScreen(
         ?: viajeViewModel.traslados.find { it.id == viajeId }
     val viajeLocal = viajeViewModel.viajesLocales.find { it.id == viajeId }
     val historialActual = viajeViewModel.historialPara(viajeId)
+
+    LaunchedEffect(
+        traslado?.id,
+        traslado?.origen?.direccion,
+        traslado?.origen?.comunaId,
+        traslado?.destino?.direccion,
+        traslado?.destino?.comunaId,
+        traslado?.vehiculoId,
+        viajeViewModel.comunas.size,
+        viajeViewModel.vehiculos.size
+    ) {
+        traslado?.let { viajeViewModel.asegurarEstimacionRuta(it) }
+    }
+
+    val calculandoRutaDetalle = viajeViewModel.estaCalculandoRuta(viajeId)
 
     val rolEfectivo = userRole.ifBlank { viajeViewModel.rolUsuarioActual }
     val esAdministrador = TrasladoUiRules.normalizarRol(rolEfectivo) == "ADMINISTRADOR"
@@ -249,7 +265,15 @@ fun DetalleViajeScreen(
                             fechaTermino = datos.fechaTermino,
                             pasajeros = datos.pasajeros,
                             conductor = datos.conductor,
-                            vehiculo = datos.vehiculo
+                            vehiculo = datos.vehiculo,
+                            distanciaKm = datos.distanciaKm,
+                            duracionEstimadaMinutos = datos.duracionEstimadaMinutos,
+                            montoCalculado = datos.montoVigente,
+                            estadoTraslado = datos.estado,
+                            estadoPago = datos.estadoPago,
+                            numeroBoleta = datos.numeroBoleta,
+                            fuenteRuta = datos.fuenteRuta,
+                            calculandoRuta = calculandoRutaDetalle
                         )
 
                         if (datos.conductorId != null &&
@@ -321,6 +345,23 @@ fun DetalleViajeScreen(
                                 ) {
                                     Text("Ir a Destino")
                                 }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    abrirRutaCompletaMaps(
+                                        context = context,
+                                        origenDireccion = datos.origenDisplay,
+                                        latOrigen = datos.latOrigen,
+                                        lngOrigen = datos.lngOrigen,
+                                        destinoDireccion = datos.destinoDisplay,
+                                        latDestino = datos.latDestino,
+                                        lngDestino = datos.lngDestino
+                                    ) { msg -> mensajePrecision = msg }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Ver Ruta Completa (Origen → Destino)")
                             }
                         }
 
@@ -435,6 +476,10 @@ fun DetalleViajeScreen(
                                     vehiculosActivos = vehiculosActivos,
                                     cargando = viajeViewModel.cargando,
                                     esReasignacion = modoAccion == ModoAccionDetalle.REASIGNAR,
+                                    estimacionParaVehiculo = { vId ->
+                                        viajeViewModel.previsualizarEstimacionParaVehiculo(traslado, vId)
+                                    },
+                                    calculandoRuta = calculandoRutaDetalle,
                                     onGuardar = { cId, vId, motivo, limpiar ->
                                         viajeViewModel.asignarConductor(
                                             trasladoId = traslado.id,
@@ -459,7 +504,20 @@ fun DetalleViajeScreen(
                                     cargandoComunas = viajeViewModel.cargandoComunas,
                                     errorComunas = viajeViewModel.errorComunas,
                                     onReintentarComunas = { viajeViewModel.cargarComunas() },
-                                    onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo ->
+                                    onEstimarRuta = { origDir, origCom, latO, lngO, destDir, destCom, latD, lngD ->
+                                        viajeViewModel.estimarRutaLibre(
+                                            origenDireccion = origDir,
+                                            origenComuna = origCom,
+                                            latOrigen = latO,
+                                            lngOrigen = lngO,
+                                            destinoDireccion = destDir,
+                                            destinoComuna = destCom,
+                                            latDestino = latD,
+                                            lngDestino = lngD,
+                                            tipoVehiculo = viajeViewModel.tipoVehiculoPara(traslado.vehiculoId)
+                                        )
+                                    },
+                                    onGuardar = { origenUbic, destinoUbic, iniIso, finIso, vuelo, motivo, estimacionEditada ->
                                         viajeViewModel.editarRuta(
                                             trasladoId = traslado.id,
                                             origen = origenUbic,
@@ -468,6 +526,7 @@ fun DetalleViajeScreen(
                                             fechaHoraTerminoEstimado = finIso,
                                             numeroVuelo = vuelo,
                                             motivo = motivo,
+                                            estimacionRutaPrevia = estimacionEditada,
                                             onSuccess = { modoAccion = ModoAccionDetalle.NINGUNO }
                                         )
                                     },
@@ -509,9 +568,19 @@ fun DetalleViajeScreen(
                     fechaPago = datos.fechaPago,
                     montoPago = datos.montoPago,
                     metodoPago = datos.metodoPago,
+                    montoCalculado = datos.montoVigente,
+                    distanciaKm = datos.distanciaKm,
+                    duracionEstimadaMinutos = datos.duracionEstimadaMinutos,
+                    fuenteRuta = datos.fuenteRuta,
+                    calculandoRuta = calculandoRutaDetalle,
                     pagoPendiente = viajeViewModel.pagoWebpayPendiente?.takeIf { it.trasladoId == viajeId },
                     procesando = viajeViewModel.procesandoPagoWebpay,
                     errorMensaje = viajeViewModel.errorPagoWebpay,
+                    onRecalcularRuta = if (traslado != null && !modoOfflineDetalle) {
+                        { viajeViewModel.asegurarEstimacionRuta(traslado, forzar = true) }
+                    } else {
+                        null
+                    },
                     onIniciarPago = { monto ->
                         viajeViewModel.iniciarPagoWebpay(
                             trasladoId = viajeId,

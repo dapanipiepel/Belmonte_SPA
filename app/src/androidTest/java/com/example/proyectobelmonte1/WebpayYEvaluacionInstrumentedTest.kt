@@ -279,4 +279,127 @@ class WebpayYEvaluacionInstrumentedTest {
         assertEquals(5, calificacionEnviada)
         assertEquals("Excelente viaje", comentarioEnviado)
     }
+
+    @Test
+    fun migracion5A6PreservaViajesYAgregaColumnasDeRutaYTarifa() {
+        val dbName = "test_belmonte_mig_5_6_${System.currentTimeMillis()}.db"
+        context.deleteDatabase(dbName)
+
+        val helper = FrameworkSQLiteOpenHelperFactory().create(
+            SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(dbName)
+                .callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL(
+                            """
+                            CREATE TABLE IF NOT EXISTS `viajes` (
+                                `id` INTEGER NOT NULL,
+                                `ownerUserId` INTEGER NOT NULL,
+                                `pasajero` TEXT NOT NULL,
+                                `fecha` TEXT NOT NULL,
+                                `hora` TEXT NOT NULL,
+                                `origen` TEXT NOT NULL,
+                                `latitudOrigen` REAL,
+                                `longitudOrigen` REAL,
+                                `destino` TEXT NOT NULL,
+                                `latitudDestino` REAL,
+                                `longitudDestino` REAL,
+                                `numeroVuelo` TEXT,
+                                `estado` TEXT NOT NULL,
+                                `conductor` TEXT,
+                                `cantidadPasajeros` INTEGER NOT NULL,
+                                `conductorId` INTEGER,
+                                `vehiculoId` INTEGER,
+                                `estadoPago` TEXT,
+                                `numeroBoleta` TEXT,
+                                `fechaPago` TEXT,
+                                `montoPago` REAL,
+                                `metodoPago` TEXT,
+                                `evaluado` INTEGER NOT NULL DEFAULT 0,
+                                `calificacion` INTEGER,
+                                `comentarioEvaluacion` TEXT,
+                                `fechaEvaluacion` TEXT,
+                                `promedioCalificacionConductor` REAL,
+                                `totalEvaluacionesConductor` INTEGER,
+                                PRIMARY KEY(`ownerUserId`, `id`)
+                            )
+                            """.trimIndent()
+                        )
+                        db.execSQL(
+                            """
+                            INSERT INTO `viajes` (
+                                `id`, `ownerUserId`, `pasajero`, `fecha`, `hora`, `origen`, `destino`, `estado`, `cantidadPasajeros`, `conductorId`
+                            ) VALUES (77, 10, 'Pasajero #1', '2026-12-01', '10:00', 'Providencia', 'Aeropuerto', 'ASIGNADO', 1, 7)
+                            """.trimIndent()
+                        )
+                    }
+
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                })
+                .build()
+        )
+
+        try {
+            val sqlite = helper.writableDatabase
+            AppDatabase.MIGRATION_5_6.migrate(sqlite)
+
+            sqlite.query(
+                "SELECT distanciaKm, duracionEstimadaMinutos, montoCalculado, fuenteRuta FROM viajes WHERE ownerUserId = 10 AND id = 77"
+            ).use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertTrue(cursor.isNull(0))
+                assertTrue(cursor.isNull(1))
+                assertTrue(cursor.isNull(2))
+                assertTrue(cursor.isNull(3))
+            }
+        } finally {
+            helper.close()
+            context.deleteDatabase(dbName)
+        }
+    }
+
+    @Test
+    fun tarjetaPagoWebpayMuestraRutaYMontoCalculadoSinCampoLibreYEnviaMontoCalculado() {
+        var montoEnviado: BigDecimal? = null
+        val montoSistema = BigDecimal("31500")
+
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                TarjetaPagoWebpay(
+                    trasladoId = 50L,
+                    estadoTraslado = "FINALIZADO",
+                    esAdministrador = true,
+                    modoOffline = false,
+                    estadoPago = null,
+                    numeroBoleta = null,
+                    fechaPago = null,
+                    montoPago = null,
+                    metodoPago = null,
+                    montoCalculado = montoSistema,
+                    distanciaKm = 21.4,
+                    duracionEstimadaMinutos = 34,
+                    fuenteRuta = "RUTA_VIAL",
+                    calculandoRuta = false,
+                    pagoPendiente = null,
+                    procesando = false,
+                    errorMensaje = null,
+                    onIniciarPago = { montoEnviado = it },
+                    onAbrirWebpayNuevamente = {},
+                    onConfirmarPago = {},
+                    onDescartarPendiente = {},
+                    onLimpiarError = {}
+                )
+            }
+        }
+
+        // No debe existir campo editable manual para que el administrador invente el monto
+        composeRule.onNodeWithText("Monto a pagar (CLP)").assertDoesNotExist()
+        // Debe mostrar distancia, tiempo, monto calculado y estado de cobro al finalizar
+        composeRule.onNodeWithText("Distancia: 21,4 km · Tiempo est.: 34 min").assertIsDisplayed()
+        composeRule.onNodeWithText("$31.500").assertIsDisplayed()
+        composeRule.onNodeWithText("Viaje finalizado · Pendiente de cobro", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Pagar $31.500 con Webpay (Integración)").assertIsEnabled().performClick()
+
+        assertEquals(montoSistema, montoEnviado)
+    }
 }

@@ -19,6 +19,8 @@ import com.example.proyectobelmonte1.data.qr.QrJwksCacheStore
 import com.example.proyectobelmonte1.data.qr.SecureQrJwksCacheStore
 import com.example.proyectobelmonte1.data.remote.RetrofitClient
 import com.example.proyectobelmonte1.data.remote.api.ApiService
+import com.example.proyectobelmonte1.data.ruta.DefaultRutaEstimacionService
+import com.example.proyectobelmonte1.data.ruta.RutaEstimacionService
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.viewmodel.AdminUsuariosViewModel
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
@@ -43,6 +45,8 @@ interface AppContainer {
     val fcmDeviceSyncCoordinator: FcmDeviceSyncCoordinator?
         get() = null
     val pagoWebpayRepository: PagoWebpayRepository?
+        get() = null
+    val rutaEstimacionService: RutaEstimacionService?
         get() = null
 
     fun viewModelFactory(application: Application): ViewModelProvider.Factory =
@@ -102,6 +106,10 @@ class DefaultAppContainer(
             viajeDao = database.viajeDao(),
             ownerUserIdProvider = { sessionManager.getCurrentSession()?.idUsuario ?: 0L }
         )
+    }
+
+    override val rutaEstimacionService: RutaEstimacionService by lazy {
+        DefaultRutaEstimacionService(appContext)
     }
 
     override val vehiculoRepository: VehiculoRepository? by lazy {

@@ -32,6 +32,11 @@ import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.ruta.Coordenadas
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
+import com.example.proyectobelmonte1.data.ruta.FuenteEstimacionRuta
+import com.example.proyectobelmonte1.data.ruta.RutaEstimacionService
+import com.example.proyectobelmonte1.data.ruta.RutaTarifaCalculator
 import com.example.proyectobelmonte1.data.session.SessionManager
 import com.example.proyectobelmonte1.di.AppContainer
 import com.example.proyectobelmonte1.di.AppContainerProvider
@@ -76,7 +81,8 @@ class ViajeViewModel(
     private val vehiculoRepository: VehiculoRepository?,
     private val catalogoRepository: CatalogoRepository?,
     private val notificacionesRepository: NotificacionesRepository? = null,
-    private val pagoWebpayRepository: PagoWebpayRepository? = null
+    private val pagoWebpayRepository: PagoWebpayRepository? = null,
+    private val rutaEstimacionService: RutaEstimacionService? = null
 ) : AndroidViewModel(application) {
 
     constructor(application: Application) : this(
@@ -94,7 +100,8 @@ class ViajeViewModel(
         vehiculoRepository = container.vehiculoRepository,
         catalogoRepository = container.catalogoRepository,
         notificacionesRepository = container.notificacionesRepository,
-        pagoWebpayRepository = container.pagoWebpayRepository
+        pagoWebpayRepository = container.pagoWebpayRepository,
+        rutaEstimacionService = container.rutaEstimacionService
     )
 
     var traslados by mutableStateOf<List<TrasladoResponse>>(emptyList())
@@ -210,6 +217,16 @@ class ViajeViewModel(
     private var pagosConfirmadosEnSesion by mutableStateOf<Map<Long, ConfirmarWebpayResponse>>(emptyMap())
     private var evaluacionesEnSesion by mutableStateOf<Map<Long, EvaluacionTrasladoResponse>>(emptyMap())
 
+    private data class RutaCacheEntrada(
+        val firma: String,
+        val estimacion: EstimacionRuta
+    )
+
+    private var rutasCalculadasEnSesion by mutableStateOf<Map<Long, RutaCacheEntrada>>(emptyMap())
+
+    var calculandoRutaTrasladoIds by mutableStateOf<Set<Long>>(emptySet())
+        private set
+
     var mensaje by mutableStateOf("")
         private set
 
@@ -293,6 +310,8 @@ class ViajeViewModel(
             reputacionConductores = emptyMap()
             pagosConfirmadosEnSesion = emptyMap()
             evaluacionesEnSesion = emptyMap()
+            rutasCalculadasEnSesion = emptyMap()
+            calculandoRutaTrasladoIds = emptySet()
         }
         if (ownerId > 0L) {
             ownerUserIdActivo = ownerId
@@ -344,6 +363,21 @@ class ViajeViewModel(
                 promedioCalificacionConductor = resultado.promedioCalificacionConductor ?: rep.promedio,
                 totalEvaluacionesConductor = resultado.totalEvaluacionesConductor ?: rep.totalEvaluaciones
             )
+        }
+        val firmaActual = firmaRutaTraslado(resultado, resultado.vehiculoId)
+        val rutaCache = rutasCalculadasEnSesion[resultado.id]
+        if (resultado.distanciaKm != null &&
+            resultado.duracionEstimadaMinutos != null &&
+            resultado.montoCalculado != null
+        ) {
+            if (resultado.fuenteRuta.isNullOrBlank()) {
+                resultado = resultado.copy(fuenteRuta = FuenteEstimacionRuta.SERVIDOR.codigo)
+            }
+        } else if (rutaCache != null && rutaCache.firma == firmaActual) {
+            resultado = TrasladoUiRules.aplicarEstimacionRutaEnTraslado(resultado, rutaCache.estimacion)
+        } else {
+            val estimacionRapida = estimarRutaSincrona(resultado, resultado.vehiculoId)
+            resultado = TrasladoUiRules.aplicarEstimacionRutaEnTraslado(resultado, estimacionRapida)
         }
         return resultado
     }
@@ -468,6 +502,8 @@ class ViajeViewModel(
         reputacionConductores = emptyMap()
         pagosConfirmadosEnSesion = emptyMap()
         evaluacionesEnSesion = emptyMap()
+        rutasCalculadasEnSesion = emptyMap()
+        calculandoRutaTrasladoIds = emptySet()
         cargando = false
         mensaje = ""
         viewModelScope.launch {
@@ -1074,6 +1110,254 @@ class ViajeViewModel(
         }
     }
 
+    // --- RESCATE AUTOMÁTICO DE RUTA (KM, MINUTOS) Y CÁLCULO DE TARIFA ---
+
+    fun tipoVehiculoPara(vehiculoId: Long?): String? {
+        if (vehiculoId == null) return null
+        return vehiculos.find { it.id == vehiculoId }?.tipo?.trim()?.ifBlank { null }
+    }
+
+    private fun firmaRutaTraslado(traslado: TrasladoResponse, vehiculoIdOverride: Long? = traslado.vehiculoId): String {
+        val tipoVeh = tipoVehiculoPara(vehiculoIdOverride).orEmpty()
+        return listOf(
+            traslado.origen?.comunaId?.toString().orEmpty(),
+            traslado.origen?.direccionSegura.orEmpty().trim().lowercase(),
+            traslado.origen?.latitud?.toString().orEmpty(),
+            traslado.origen?.longitud?.toString().orEmpty(),
+            traslado.destino?.comunaId?.toString().orEmpty(),
+            traslado.destino?.direccionSegura.orEmpty().trim().lowercase(),
+            traslado.destino?.latitud?.toString().orEmpty(),
+            traslado.destino?.longitud?.toString().orEmpty(),
+            tipoVeh.lowercase()
+        ).joinToString("|")
+    }
+
+    private fun estimarRutaSincrona(
+        traslado: TrasladoResponse,
+        vehiculoIdOverride: Long? = traslado.vehiculoId
+    ): EstimacionRuta {
+        val tipoVeh = tipoVehiculoPara(vehiculoIdOverride)
+        val origCoords = if (traslado.origen?.latitud != null && traslado.origen.longitud != null) {
+            Coordenadas(traslado.origen.latitud, traslado.origen.longitud).takeIf { it.sonValidas }
+        } else {
+            null
+        }
+        val destCoords = if (traslado.destino?.latitud != null && traslado.destino.longitud != null) {
+            Coordenadas(traslado.destino.latitud, traslado.destino.longitud).takeIf { it.sonValidas }
+        } else {
+            null
+        }
+        if (origCoords != null && destCoords != null) {
+            return RutaTarifaCalculator.estimarRutaDesdeCoordenadas(origCoords, destCoords, tipoVeh)
+        }
+        if (traslado.distanciaKm != null && traslado.duracionEstimadaMinutos != null) {
+            val monto = traslado.montoCalculado ?: RutaTarifaCalculator.calcularMontoClp(
+                distanciaKm = traslado.distanciaKm,
+                duracionMinutos = traslado.duracionEstimadaMinutos,
+                tipoVehiculo = tipoVeh
+            )
+            return EstimacionRuta(
+                distanciaKm = traslado.distanciaKm,
+                duracionMinutos = traslado.duracionEstimadaMinutos,
+                montoCalculado = monto,
+                fuente = FuenteEstimacionRuta.desdeCodigo(traslado.fuenteRuta)
+                    ?: FuenteEstimacionRuta.SERVIDOR,
+                tipoVehiculoCodigo = tipoVeh
+            )
+        }
+        return RutaTarifaCalculator.estimarRutaDesdeHorario(
+            fechaHoraViaje = traslado.fechaHoraViaje,
+            fechaHoraTerminoEstimado = traslado.fechaHoraTerminoEstimado,
+            mismaComuna = traslado.origen?.comunaId != null &&
+                traslado.origen.comunaId == traslado.destino?.comunaId,
+            tipoVehiculo = tipoVeh
+        )
+    }
+
+    /**
+     * Calcula una vista previa síncrona de tarifa al cambiar el vehículo seleccionado
+     * durante la asignación/reasignación administrativa (sin campo manual de monto).
+     */
+    fun previsualizarEstimacionParaVehiculo(
+        traslado: TrasladoResponse,
+        vehiculoId: Long?
+    ): EstimacionRuta {
+        val tipoVeh = tipoVehiculoPara(vehiculoId)
+        val cached = rutasCalculadasEnSesion[traslado.id]?.estimacion
+        if (cached != null) {
+            return RutaTarifaCalculator.recalcularParaVehiculo(cached, tipoVeh)
+        }
+        if (traslado.distanciaKm != null && traslado.duracionEstimadaMinutos != null) {
+            val base = EstimacionRuta(
+                distanciaKm = traslado.distanciaKm,
+                duracionMinutos = traslado.duracionEstimadaMinutos,
+                montoCalculado = traslado.montoCalculado ?: RutaTarifaCalculator.calcularMontoClp(
+                    distanciaKm = traslado.distanciaKm,
+                    duracionMinutos = traslado.duracionEstimadaMinutos,
+                    tipoVehiculo = tipoVeh
+                ),
+                fuente = FuenteEstimacionRuta.desdeCodigo(traslado.fuenteRuta)
+                    ?: FuenteEstimacionRuta.COORDENADAS_ESTIMADAS,
+                tipoVehiculoCodigo = tipoVeh
+            )
+            return RutaTarifaCalculator.recalcularParaVehiculo(base, tipoVeh)
+        }
+        return estimarRutaSincrona(traslado, vehiculoId)
+    }
+
+    /**
+     * Estima coordenadas, distancia (km), tiempo (min) y monto CLP para un par origen/destino libre
+     * (usado en creación de solicitud y edición de ruta).
+     */
+    suspend fun estimarRutaLibre(
+        origenDireccion: String,
+        origenComuna: String?,
+        latOrigen: Double? = null,
+        lngOrigen: Double? = null,
+        destinoDireccion: String,
+        destinoComuna: String?,
+        latDestino: Double? = null,
+        lngDestino: Double? = null,
+        fechaHoraViaje: String? = null,
+        fechaHoraTerminoEstimado: String? = null,
+        tipoVehiculo: String? = null
+    ): EstimacionRuta {
+        val service = rutaEstimacionService
+        if (service != null) {
+            return service.resolverRuta(
+                origenDireccion = origenDireccion,
+                origenComuna = origenComuna,
+                latOrigen = latOrigen,
+                lngOrigen = lngOrigen,
+                destinoDireccion = destinoDireccion,
+                destinoComuna = destinoComuna,
+                latDestino = latDestino,
+                lngDestino = lngDestino,
+                fechaHoraViaje = fechaHoraViaje,
+                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                tipoVehiculo = tipoVehiculo
+            )
+        }
+        val orig = if (latOrigen != null && lngOrigen != null) Coordenadas(latOrigen, lngOrigen).takeIf { it.sonValidas } else null
+        val dest = if (latDestino != null && lngDestino != null) Coordenadas(latDestino, lngDestino).takeIf { it.sonValidas } else null
+        return if (orig != null && dest != null) {
+            RutaTarifaCalculator.estimarRutaDesdeCoordenadas(orig, dest, tipoVehiculo)
+        } else {
+            val mismaComuna = !origenComuna.isNullOrBlank() &&
+                !destinoComuna.isNullOrBlank() &&
+                origenComuna.trim().equals(destinoComuna.trim(), ignoreCase = true)
+            RutaTarifaCalculator.estimarRutaDesdeHorario(
+                fechaHoraViaje = fechaHoraViaje,
+                fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                mismaComuna = mismaComuna,
+                tipoVehiculo = tipoVehiculo
+            )
+        }
+    }
+
+    private suspend fun resolverEstimacionParaTraslado(
+        traslado: TrasladoResponse,
+        vehiculoIdOverride: Long? = traslado.vehiculoId,
+        forzar: Boolean = false
+    ): EstimacionRuta {
+        val firma = firmaRutaTraslado(traslado, vehiculoIdOverride)
+        val enCache = rutasCalculadasEnSesion[traslado.id]
+        if (!forzar &&
+            enCache != null &&
+            enCache.firma == firma &&
+            enCache.estimacion.fuente == FuenteEstimacionRuta.RUTA_VIAL
+        ) {
+            return enCache.estimacion
+        }
+        if (!forzar &&
+            traslado.distanciaKm != null &&
+            traslado.duracionEstimadaMinutos != null &&
+            traslado.montoCalculado != null &&
+            FuenteEstimacionRuta.desdeCodigo(traslado.fuenteRuta) == FuenteEstimacionRuta.SERVIDOR
+        ) {
+            return EstimacionRuta(
+                distanciaKm = traslado.distanciaKm,
+                duracionMinutos = traslado.duracionEstimadaMinutos,
+                montoCalculado = traslado.montoCalculado,
+                fuente = FuenteEstimacionRuta.SERVIDOR,
+                origenCoords = if (traslado.origen?.latitud != null && traslado.origen.longitud != null) {
+                    Coordenadas(traslado.origen.latitud, traslado.origen.longitud)
+                } else null,
+                destinoCoords = if (traslado.destino?.latitud != null && traslado.destino.longitud != null) {
+                    Coordenadas(traslado.destino.latitud, traslado.destino.longitud)
+                } else null,
+                tipoVehiculoCodigo = tipoVehiculoPara(vehiculoIdOverride)
+            )
+        }
+
+        val estimacion = estimarRutaLibre(
+            origenDireccion = traslado.origen?.direccionSegura.orEmpty(),
+            origenComuna = nombreComuna(traslado.origen?.comunaId),
+            latOrigen = traslado.origen?.latitud,
+            lngOrigen = traslado.origen?.longitud,
+            destinoDireccion = traslado.destino?.direccionSegura.orEmpty(),
+            destinoComuna = nombreComuna(traslado.destino?.comunaId),
+            latDestino = traslado.destino?.latitud,
+            lngDestino = traslado.destino?.longitud,
+            fechaHoraViaje = traslado.fechaHoraViaje,
+            fechaHoraTerminoEstimado = traslado.fechaHoraTerminoEstimado,
+            tipoVehiculo = tipoVehiculoPara(vehiculoIdOverride)
+        )
+        rutasCalculadasEnSesion = rutasCalculadasEnSesion + (
+            traslado.id to RutaCacheEntrada(firma = firma, estimacion = estimacion)
+        )
+        return estimacion
+    }
+
+    /**
+     * Dispara en segundo plano el rescate real de ruta (geocodificación + OSRM o respaldo)
+     * para mostrar distancia (km), tiempo estimado (min) y tarifa calculada en la UI.
+     */
+    fun asegurarEstimacionRuta(
+        traslado: TrasladoResponse,
+        vehiculoIdOverride: Long? = traslado.vehiculoId,
+        forzar: Boolean = false
+    ) {
+        val firma = firmaRutaTraslado(traslado, vehiculoIdOverride)
+        val enCache = rutasCalculadasEnSesion[traslado.id]
+        if (!forzar && enCache != null && enCache.firma == firma) return
+        if (!forzar &&
+            traslado.distanciaKm != null &&
+            traslado.duracionEstimadaMinutos != null &&
+            traslado.montoCalculado != null &&
+            FuenteEstimacionRuta.desdeCodigo(traslado.fuenteRuta) == FuenteEstimacionRuta.SERVIDOR
+        ) {
+            return
+        }
+        if (calculandoRutaTrasladoIds.contains(traslado.id)) return
+
+        calculandoRutaTrasladoIds = calculandoRutaTrasladoIds + traslado.id
+        viewModelScope.launch {
+            try {
+                val ownerId = sessionManager.getCurrentSession()?.idUsuario ?: ownerUserIdActivo
+                val estimacion = resolverEstimacionParaTraslado(
+                    traslado = traslado,
+                    vehiculoIdOverride = vehiculoIdOverride,
+                    forzar = forzar
+                )
+                val actualizado = TrasladoUiRules.aplicarEstimacionRutaEnTraslado(traslado, estimacion)
+                traslados = traslados.map { if (it.id == traslado.id) actualizado else it }
+                if (trasladoDetalle?.id == traslado.id) {
+                    trasladoDetalle = actualizado
+                }
+                if (ownerId > 0L) {
+                    viajeRepository.actualizarEstimacionRutaLocal(traslado.id, estimacion, ownerId)
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                }
+            } finally {
+                calculandoRutaTrasladoIds = calculandoRutaTrasladoIds - traslado.id
+            }
+        }
+    }
+
+    fun estaCalculandoRuta(trasladoId: Long): Boolean =
+        calculandoRutaTrasladoIds.contains(trasladoId)
+
     fun crearTraslado(
         comunaOrigenTexto: String,
         origenDireccion: String,
@@ -1089,6 +1373,7 @@ class ViajeViewModel(
         numeroVuelo: String? = null,
         comunaOrigenIdPreferida: Long? = null,
         comunaDestinoIdPreferida: Long? = null,
+        estimacionRutaPrevia: EstimacionRuta? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -1096,30 +1381,57 @@ class ViajeViewModel(
             val ownerId = session?.idUsuario ?: 0L
             cargando = true
             try {
+                val estimacion = estimacionRutaPrevia ?: estimarRutaLibre(
+                    origenDireccion = origenDireccion,
+                    origenComuna = comunaOrigenTexto,
+                    latOrigen = latOrigen,
+                    lngOrigen = lngOrigen,
+                    destinoDireccion = destinoDireccion,
+                    destinoComuna = comunaDestinoTexto,
+                    latDestino = latDestino,
+                    lngDestino = lngDestino,
+                    fechaHoraViaje = fechaHoraViaje,
+                    fechaHoraTerminoEstimado = fechaHoraTerminoEstimado
+                )
+                val latOrigFinal = latOrigen ?: estimacion.origenCoords?.latitud
+                val lngOrigFinal = lngOrigen ?: estimacion.origenCoords?.longitud
+                val latDestFinal = latDestino ?: estimacion.destinoCoords?.latitud
+                val lngDestFinal = lngDestino ?: estimacion.destinoCoords?.longitud
+
                 val req = CrearTrasladoRequest(
                     origen = FormHelpers.construirUbicacionRequest(
                         comunaTexto = comunaOrigenTexto,
                         comunasDisponibles = comunas,
                         direccion = origenDireccion,
-                        latitud = latOrigen,
-                        longitud = lngOrigen,
+                        latitud = latOrigFinal,
+                        longitud = lngOrigFinal,
                         comunaIdPreferida = comunaOrigenIdPreferida
                     ),
                     destino = FormHelpers.construirUbicacionRequest(
                         comunaTexto = comunaDestinoTexto,
                         comunasDisponibles = comunas,
                         direccion = destinoDireccion,
-                        latitud = latDestino,
-                        longitud = lngDestino,
+                        latitud = latDestFinal,
+                        longitud = lngDestFinal,
                         comunaIdPreferida = comunaDestinoIdPreferida
                     ),
                     fechaHoraViaje = fechaHoraViaje,
                     fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
                     numeroVuelo = numeroVuelo?.trim()?.ifBlank { null },
-                    pasajeroIds = pasajeroIds.distinct()
+                    pasajeroIds = pasajeroIds.distinct(),
+                    distanciaKm = estimacion.distanciaKm,
+                    duracionEstimadaMinutos = estimacion.duracionMinutos,
+                    montoEstimado = estimacion.montoCalculado
                 )
                 when (val res = viajeRepository.crearTraslado(req)) {
                     is Resultado.Exito -> {
+                        val firma = firmaRutaTraslado(res.datos, res.datos.vehiculoId)
+                        rutasCalculadasEnSesion = rutasCalculadasEnSesion + (
+                            res.datos.id to RutaCacheEntrada(firma = firma, estimacion = estimacion)
+                        )
+                        if (ownerId > 0L) {
+                            viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
+                        }
                         aplicarTrasladoActualizado(res.datos, ownerId)
                         publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
                         cargarComunas()
@@ -1154,31 +1466,60 @@ class ViajeViewModel(
             val session = sessionManager.esperarInicializacion()
             val ownerId = session?.idUsuario ?: 0L
             cargando = true
-            when (val res = viajeRepository.asignarTraslado(trasladoId, conductorId, vehiculoId, motivo)) {
-                is Resultado.Exito -> {
-                    aplicarTrasladoActualizado(res.datos, ownerId)
-                    publicarMensaje("Traslado asignado correctamente")
-                    if (ownerId > 0L) {
-                        cargarDatosInterno(
-                            ownerId = ownerId,
-                            incluirFlotaInactiva = true,
-                            cargarConductores = true
-                        )
-                    }
-                    onSuccess()
+            try {
+                val trasladoActual = trasladoDetalle?.takeIf { it.id == trasladoId }
+                    ?: traslados.find { it.id == trasladoId }
+                val estimacion = trasladoActual?.let {
+                    resolverEstimacionParaTraslado(
+                        traslado = it,
+                        vehiculoIdOverride = vehiculoId,
+                        forzar = false
+                    )
                 }
-                is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
-                is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                when (val res = viajeRepository.asignarTraslado(
                     trasladoId = trasladoId,
-                    ownerId = ownerId,
-                    res = res,
-                    incluirFlotaInactiva = true,
-                    cargarConductores = true
-                )
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                    conductorId = conductorId,
+                    vehiculoId = vehiculoId,
+                    motivo = motivo,
+                    distanciaKm = estimacion?.distanciaKm,
+                    duracionEstimadaMinutos = estimacion?.duracionMinutos,
+                    montoEstimado = estimacion?.montoCalculado
+                )) {
+                    is Resultado.Exito -> {
+                        if (estimacion != null) {
+                            val firma = firmaRutaTraslado(res.datos, vehiculoId)
+                            rutasCalculadasEnSesion = rutasCalculadasEnSesion + (
+                                res.datos.id to RutaCacheEntrada(firma = firma, estimacion = estimacion)
+                            )
+                            if (ownerId > 0L) {
+                                viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
+                            }
+                        }
+                        aplicarTrasladoActualizado(res.datos, ownerId)
+                        publicarMensaje("Traslado asignado correctamente")
+                        if (ownerId > 0L) {
+                            cargarDatosInterno(
+                                ownerId = ownerId,
+                                incluirFlotaInactiva = true,
+                                cargarConductores = true
+                            )
+                        }
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> publicarMensaje(res.mensaje)
+                    is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                        trasladoId = trasladoId,
+                        ownerId = ownerId,
+                        res = res,
+                        incluirFlotaInactiva = true,
+                        cargarConductores = true
+                    )
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 
@@ -1190,6 +1531,7 @@ class ViajeViewModel(
         fechaHoraTerminoEstimado: String,
         numeroVuelo: String? = null,
         motivo: String? = null,
+        estimacionRutaPrevia: EstimacionRuta? = null,
         onSuccess: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -1198,18 +1540,61 @@ class ViajeViewModel(
             val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
             try {
+                val trasladoActual = trasladoDetalle?.takeIf { it.id == trasladoId }
+                    ?: traslados.find { it.id == trasladoId }
+                val tipoVeh = tipoVehiculoPara(trasladoActual?.vehiculoId)
+                val estimacion = estimacionRutaPrevia ?: estimarRutaLibre(
+                    origenDireccion = origen.direccion,
+                    origenComuna = origen.comuna ?: nombreComuna(origen.comunaId),
+                    latOrigen = origen.latitud,
+                    lngOrigen = origen.longitud,
+                    destinoDireccion = destino.direccion,
+                    destinoComuna = destino.comuna ?: nombreComuna(destino.comunaId),
+                    latDestino = destino.latitud,
+                    lngDestino = destino.longitud,
+                    fechaHoraViaje = fechaHoraViaje,
+                    fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
+                    tipoVehiculo = tipoVeh
+                )
+                val origenConCoords = if (origen.latitud == null && origen.longitud == null && estimacion.origenCoords != null) {
+                    origen.copy(
+                        latitud = estimacion.origenCoords.latitud,
+                        longitud = estimacion.origenCoords.longitud
+                    )
+                } else {
+                    origen
+                }
+                val destinoConCoords = if (destino.latitud == null && destino.longitud == null && estimacion.destinoCoords != null) {
+                    destino.copy(
+                        latitud = estimacion.destinoCoords.latitud,
+                        longitud = estimacion.destinoCoords.longitud
+                    )
+                } else {
+                    destino
+                }
+
                 val req = EditarTrasladoRequest(
-                    origen = origen,
-                    destino = destino,
+                    origen = origenConCoords,
+                    destino = destinoConCoords,
                     fechaHoraViaje = fechaHoraViaje,
                     fechaHoraTerminoEstimado = fechaHoraTerminoEstimado,
                     numeroVuelo = numeroVuelo?.trim()?.ifBlank { null }?.take(30),
-                    motivo = motivo?.trim()?.ifBlank { null }
+                    motivo = motivo?.trim()?.ifBlank { null },
+                    distanciaKm = estimacion.distanciaKm,
+                    duracionEstimadaMinutos = estimacion.duracionMinutos,
+                    montoEstimado = estimacion.montoCalculado
                 )
                 when (val res = viajeRepository.editarRuta(trasladoId, req)) {
                     is Resultado.Exito -> {
+                        val firma = firmaRutaTraslado(res.datos, res.datos.vehiculoId)
+                        rutasCalculadasEnSesion = rutasCalculadasEnSesion + (
+                            res.datos.id to RutaCacheEntrada(firma = firma, estimacion = estimacion)
+                        )
+                        if (ownerId > 0L) {
+                            viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
+                        }
                         aplicarTrasladoActualizado(res.datos, ownerId)
-                        publicarMensaje("Ruta editada correctamente")
+                        publicarMensaje("Ruta editada y tarifa actualizada correctamente")
                         cargarComunas()
                         if (ownerId > 0L) {
                             cargarDatosInterno(
@@ -1248,33 +1633,59 @@ class ViajeViewModel(
             val ownerId = session?.idUsuario ?: 0L
             val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             cargando = true
-            when (val res = viajeRepository.cambiarEstado(trasladoId, nuevoEstado.name, motivo)) {
-                is Resultado.Exito -> {
-                    aplicarTrasladoActualizado(res.datos, ownerId)
-                    publicarMensaje("Estado actualizado a ${TrasladoUiRules.etiquetaEstado(res.datos.estadoSeguro)}")
-                    if (ownerId > 0L) {
-                        cargarDatosInterno(
-                            ownerId = ownerId,
-                            incluirFlotaInactiva = esAdmin,
-                            cargarConductores = esAdmin
-                        )
-                    }
-                    onSuccess()
+            try {
+                val trasladoActual = trasladoDetalle?.takeIf { it.id == trasladoId }
+                    ?: traslados.find { it.id == trasladoId }
+                val estimacionCierre = if (nuevoEstado == EstadoViaje.FINALIZADO && trasladoActual != null) {
+                    resolverEstimacionParaTraslado(traslado = trasladoActual, forzar = false)
+                } else {
+                    null
                 }
-                is Resultado.ErrorRed -> {
-                    publicarMensaje("Se requiere conexión a internet para cambiar el estado: ${res.mensaje}")
-                }
-                is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                when (val res = viajeRepository.cambiarEstado(
                     trasladoId = trasladoId,
-                    ownerId = ownerId,
-                    res = res,
-                    incluirFlotaInactiva = esAdmin,
-                    cargarConductores = esAdmin
-                )
-                is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
-                is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                    nuevoEstado = nuevoEstado.name,
+                    motivo = motivo,
+                    distanciaKm = estimacionCierre?.distanciaKm,
+                    duracionEstimadaMinutos = estimacionCierre?.duracionMinutos,
+                    montoEstimado = estimacionCierre?.montoCalculado
+                )) {
+                    is Resultado.Exito -> {
+                        if (estimacionCierre != null) {
+                            val firma = firmaRutaTraslado(res.datos, res.datos.vehiculoId)
+                            rutasCalculadasEnSesion = rutasCalculadasEnSesion + (
+                                res.datos.id to RutaCacheEntrada(firma = firma, estimacion = estimacionCierre)
+                            )
+                            if (ownerId > 0L) {
+                                viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacionCierre, ownerId)
+                            }
+                        }
+                        aplicarTrasladoActualizado(res.datos, ownerId)
+                        publicarMensaje("Estado actualizado a ${TrasladoUiRules.etiquetaEstado(res.datos.estadoSeguro)}")
+                        if (ownerId > 0L) {
+                            cargarDatosInterno(
+                                ownerId = ownerId,
+                                incluirFlotaInactiva = esAdmin,
+                                cargarConductores = esAdmin
+                            )
+                        }
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> {
+                        publicarMensaje("Se requiere conexión a internet para cambiar el estado: ${res.mensaje}")
+                    }
+                    is Resultado.ErrorNegocio -> manejarErrorMutacionTraslado(
+                        trasladoId = trasladoId,
+                        ownerId = ownerId,
+                        res = res,
+                        incluirFlotaInactiva = esAdmin,
+                        cargarConductores = esAdmin
+                    )
+                    is Resultado.OperacionPendiente -> publicarMensaje(res.mensaje)
+                    is Resultado.ResultadoIncierto -> publicarMensaje(res.mensaje)
+                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 
@@ -1451,7 +1862,7 @@ class ViajeViewModel(
 
     fun iniciarPagoWebpay(
         trasladoId: Long,
-        monto: BigDecimal,
+        monto: BigDecimal? = null,
         returnUrl: String? = null,
         onUrlLista: (String) -> Unit = {}
     ) {
@@ -1493,7 +1904,25 @@ class ViajeViewModel(
             procesandoPagoWebpay = true
             errorPagoWebpay = null
             ultimoResultadoWebpay = null
-            when (val res = repo.iniciarPagoWebpay(trasladoId = trasladoId, monto = monto, returnUrl = returnUrl)) {
+
+            // El monto siempre proviene del cálculo del sistema/ruta (nunca de ingreso libre del admin)
+            val montoSistema = when {
+                actual != null -> {
+                    val est = resolverEstimacionParaTraslado(actual, forzar = false)
+                    actual.montoCalculado ?: est.montoCalculado
+                }
+                monto != null && monto > BigDecimal.ZERO -> monto
+                else -> null
+            }
+            if (montoSistema == null || montoSistema <= BigDecimal.ZERO) {
+                val msg = "No se pudo calcular el monto del viaje a partir de la ruta."
+                errorPagoWebpay = msg
+                publicarMensaje(msg)
+                procesandoPagoWebpay = false
+                return@launch
+            }
+
+            when (val res = repo.iniciarPagoWebpay(trasladoId = trasladoId, monto = montoSistema, returnUrl = returnUrl)) {
                 is Resultado.Exito -> {
                     if (!esMismaSesionActiva(ownerId)) {
                         procesandoPagoWebpay = false
@@ -1504,7 +1933,7 @@ class ViajeViewModel(
                     val token = resp.token.orEmpty().trim()
                     pagoWebpayPendiente = PagoWebpayPendiente(
                         trasladoId = resp.trasladoId,
-                        monto = resp.monto ?: monto,
+                        monto = resp.monto ?: montoSistema,
                         buyOrder = resp.buyOrder.orEmpty(),
                         sessionId = resp.sessionId.orEmpty(),
                         url = url,

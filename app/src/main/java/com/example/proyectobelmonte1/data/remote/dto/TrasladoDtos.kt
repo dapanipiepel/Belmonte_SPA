@@ -48,7 +48,10 @@ data class CrearTrasladoRequest(
     @SerializedName("fechaHoraViaje") val fechaHoraViaje: String,
     @SerializedName("fechaHoraTerminoEstimado") val fechaHoraTerminoEstimado: String,
     @SerializedName("numeroVuelo") val numeroVuelo: String? = null,
-    @SerializedName("pasajeroIds") val pasajeroIds: List<Long>
+    @SerializedName("pasajeroIds") val pasajeroIds: List<Long>,
+    @SerializedName("distanciaKm") val distanciaKm: Double? = null,
+    @SerializedName("duracionEstimadaMinutos") val duracionEstimadaMinutos: Int? = null,
+    @SerializedName("montoEstimado") val montoEstimado: BigDecimal? = null
 )
 
 data class TrasladoResponse(
@@ -63,6 +66,10 @@ data class TrasladoResponse(
     @SerializedName("numeroVuelo") val numeroVuelo: String? = null,
     @SerializedName("pasajeroIds") val pasajeroIds: List<Long>? = null,
     @SerializedName("estado") val estado: String? = null,
+    @SerializedName(value = "distanciaKm", alternate = ["distanciaEstimadaKm", "kilometros"]) val distanciaKm: Double? = null,
+    @SerializedName(value = "duracionEstimadaMinutos", alternate = ["duracionMinutos", "tiempoEstimadoMinutos"]) val duracionEstimadaMinutos: Int? = null,
+    @SerializedName(value = "montoCalculado", alternate = ["montoEstimado", "tarifaCalculada", "tarifa", "montoViaje"]) val montoCalculado: BigDecimal? = null,
+    @SerializedName("fuenteRuta") val fuenteRuta: String? = null,
     @SerializedName("pagoId") val pagoId: Long? = null,
     @SerializedName(value = "montoPago", alternate = ["monto"]) val montoPago: BigDecimal? = null,
     @SerializedName("metodoPago") val metodoPago: String? = null,
@@ -89,6 +96,9 @@ data class TrasladoResponse(
     val pagoAprobado: Boolean
         get() = estadoPagoNormalizado == "APROBADO"
 
+    val montoVigente: BigDecimal?
+        get() = montoPago ?: montoCalculado
+
     val estaEvaluado: Boolean
         get() = evaluado == true || evaluacionId != null || calificacion != null
 
@@ -106,7 +116,10 @@ data class TrasladoResponse(
 data class AsignarTrasladoRequest(
     @SerializedName("conductorId") val conductorId: Long,
     @SerializedName("vehiculoId") val vehiculoId: Long,
-    @SerializedName("motivo") val motivo: String? = null
+    @SerializedName("motivo") val motivo: String? = null,
+    @SerializedName("distanciaKm") val distanciaKm: Double? = null,
+    @SerializedName("duracionEstimadaMinutos") val duracionEstimadaMinutos: Int? = null,
+    @SerializedName("montoEstimado") val montoEstimado: BigDecimal? = null
 )
 
 data class EditarTrasladoRequest(
@@ -115,12 +128,18 @@ data class EditarTrasladoRequest(
     @SerializedName("fechaHoraViaje") val fechaHoraViaje: String,
     @SerializedName("fechaHoraTerminoEstimado") val fechaHoraTerminoEstimado: String,
     @SerializedName("numeroVuelo") val numeroVuelo: String? = null,
-    @SerializedName("motivo") val motivo: String? = null
+    @SerializedName("motivo") val motivo: String? = null,
+    @SerializedName("distanciaKm") val distanciaKm: Double? = null,
+    @SerializedName("duracionEstimadaMinutos") val duracionEstimadaMinutos: Int? = null,
+    @SerializedName("montoEstimado") val montoEstimado: BigDecimal? = null
 )
 
 data class CambiarEstadoTrasladoRequest(
     @SerializedName("estado") val estado: String,
-    @SerializedName("motivo") val motivo: String? = null
+    @SerializedName("motivo") val motivo: String? = null,
+    @SerializedName("distanciaKm") val distanciaKm: Double? = null,
+    @SerializedName("duracionEstimadaMinutos") val duracionEstimadaMinutos: Int? = null,
+    @SerializedName("montoEstimado") val montoEstimado: BigDecimal? = null
 )
 
 data class CancelarTrasladoRequest(

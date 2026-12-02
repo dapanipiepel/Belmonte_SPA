@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TripOrigin
@@ -53,6 +55,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,8 +72,14 @@ import com.example.proyectobelmonte1.data.remote.dto.HistorialTrasladoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
+import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
+import com.example.proyectobelmonte1.data.ruta.RutaTarifaCalculator
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalTime
+import kotlin.time.Duration.Companion.milliseconds
 
 private data class ColoresEstadoBadge(
     val fondo: Color,
@@ -269,20 +278,45 @@ fun abrirNavegacionGpsExterna(
     }
 
     val query = if (tieneCoords) "$latitud,$longitud" else Uri.encode(direccion)
-    val uriWaze = Uri.parse("https://waze.com/ul?q=$query&navigate=yes")
+    val uriWaze = "https://waze.com/ul?q=$query&navigate=yes".toUri()
     val intentWaze = Intent(Intent.ACTION_VIEW, uriWaze).apply { setPackage("com.waze") }
 
     try {
         context.startActivity(intentWaze)
     } catch (_: ActivityNotFoundException) {
         try {
-            val uriMaps = Uri.parse(
-                "https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving"
-            )
+            val uriMaps = "https://www.google.com/maps/dir/?api=1&destination=$query&travelmode=driving".toUri()
             context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
         } catch (_: ActivityNotFoundException) {
             onAviso("No se encontró ninguna aplicación de mapas instalada (Waze o Google Maps).")
         }
+    }
+}
+
+fun abrirRutaCompletaMaps(
+    context: Context,
+    origenDireccion: String,
+    latOrigen: Double?,
+    lngOrigen: Double?,
+    destinoDireccion: String,
+    latDestino: Double?,
+    lngDestino: Double?,
+    onAviso: (String) -> Unit
+) {
+    val tieneCoordsOrigen = latOrigen != null && lngOrigen != null
+    val tieneCoordsDestino = latDestino != null && lngDestino != null
+    if (!tieneCoordsOrigen || !tieneCoordsDestino) {
+        onAviso("Mostrando ruta origen-destino en mapa usando dirección textual donde falten coordenadas GPS.")
+    } else {
+        onAviso("")
+    }
+    val originParam = if (tieneCoordsOrigen) "$latOrigen,$lngOrigen" else Uri.encode(origenDireccion)
+    val destParam = if (tieneCoordsDestino) "$latDestino,$lngDestino" else Uri.encode(destinoDireccion)
+    val uriMaps = "https://www.google.com/maps/dir/?api=1&origin=$originParam&destination=$destParam&travelmode=driving".toUri()
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, uriMaps))
+    } catch (_: ActivityNotFoundException) {
+        abrirNavegacionGpsExterna(context, destinoDireccion, latDestino, lngDestino, onAviso)
     }
 }
 
@@ -448,6 +482,137 @@ fun EncabezadoTarjetaTraslado(
 }
 
 @Composable
+fun BloqueResumenRutaYTarifa(
+    distanciaKm: Double?,
+    duracionEstimadaMinutos: Int?,
+    montoCalculado: BigDecimal?,
+    modifier: Modifier = Modifier,
+    estadoTraslado: String? = null,
+    estadoPago: String? = null,
+    numeroBoleta: String? = null,
+    fuenteRuta: String? = null,
+    calculandoRuta: Boolean = false,
+    titulo: String = "Ruta y tarifa calculada",
+    notaAdicional: String? = null
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+        shape = RoundedCornerShape(10.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Route,
+                        contentDescription = titulo,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = titulo,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                if (calculandoRuta) {
+                    Text(
+                        text = "Calculando...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Distancia",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = RutaTarifaCalculator.formatearDistanciaKm(distanciaKm),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Tiempo est.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = RutaTarifaCalculator.formatearDuracionMinutos(duracionEstimadaMinutos),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1.2f),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        text = "Monto viaje",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = TrasladoUiRules.formatearMontoClp(montoCalculado),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            val estadoCobro = if (!estadoTraslado.isNullOrBlank()) {
+                TrasladoUiRules.estadoCobroViaje(estadoTraslado, estadoPago, numeroBoleta)
+            } else {
+                null
+            }
+            val fuenteLabel = RutaTarifaCalculator.etiquetaFuente(fuenteRuta)
+            val pieTexto = listOfNotNull(estadoCobro, fuenteLabel).joinToString(" · ")
+            if (pieTexto.isNotBlank()) {
+                Text(
+                    text = pieTexto,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (!notaAdicional.isNullOrBlank()) {
+                Text(
+                    text = notaAdicional,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 fun BloqueRutaResumen(
     origen: String,
     destino: String,
@@ -456,7 +621,15 @@ fun BloqueRutaResumen(
     modifier: Modifier = Modifier,
     fechaTermino: String = "",
     conductor: String? = null,
-    vehiculo: String? = null
+    vehiculo: String? = null,
+    distanciaKm: Double? = null,
+    duracionEstimadaMinutos: Int? = null,
+    montoCalculado: BigDecimal? = null,
+    estadoTraslado: String? = null,
+    estadoPago: String? = null,
+    numeroBoleta: String? = null,
+    fuenteRuta: String? = null,
+    calculandoRuta: Boolean = false
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -511,6 +684,19 @@ fun BloqueRutaResumen(
                 icono = Icons.Default.DirectionsCar,
                 etiqueta = "Vehículo",
                 valor = vehiculo
+            )
+        }
+
+        if (distanciaKm != null || duracionEstimadaMinutos != null || montoCalculado != null || calculandoRuta) {
+            BloqueResumenRutaYTarifa(
+                distanciaKm = distanciaKm,
+                duracionEstimadaMinutos = duracionEstimadaMinutos,
+                montoCalculado = montoCalculado,
+                estadoTraslado = estadoTraslado,
+                estadoPago = estadoPago,
+                numeroBoleta = numeroBoleta,
+                fuenteRuta = fuenteRuta,
+                calculandoRuta = calculandoRuta
             )
         }
     }
@@ -588,6 +774,8 @@ fun FormularioAsignarConductorVehiculo(
     vehiculosActivos: List<VehiculoResponse>,
     cargando: Boolean,
     esReasignacion: Boolean,
+    estimacionParaVehiculo: ((Long?) -> EstimacionRuta?)? = null,
+    calculandoRuta: Boolean = false,
     onGuardar: (Long, Long, String?, () -> Unit) -> Unit,
     onVolver: (() -> Unit)? = null
 ) {
@@ -614,6 +802,8 @@ fun FormularioAsignarConductorVehiculo(
             preferido = traslado.vehiculoId
         )
     }
+
+    val estimacionActual = estimacionParaVehiculo?.invoke(vehiculoSeleccionadoId)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (esReasignacion) {
@@ -652,6 +842,18 @@ fun FormularioAsignarConductorVehiculo(
             emptyText = "No hay vehículos activos disponibles",
             enabled = !cargando
         )
+
+        if (estimacionActual != null || calculandoRuta) {
+            BloqueResumenRutaYTarifa(
+                distanciaKm = estimacionActual?.distanciaKm ?: traslado.distanciaKm,
+                duracionEstimadaMinutos = estimacionActual?.duracionMinutos ?: traslado.duracionEstimadaMinutos,
+                montoCalculado = estimacionActual?.montoCalculado ?: traslado.montoVigente,
+                fuenteRuta = estimacionActual?.fuente?.codigo ?: traslado.fuenteRuta,
+                calculandoRuta = calculandoRuta,
+                titulo = "Tarifa calculada por el sistema",
+                notaAdicional = "Se calcula automáticamente según ruta y tipo de vehículo (sin monto manual)."
+            )
+        }
 
         OutlinedTextField(
             value = motivoInput,
@@ -710,9 +912,20 @@ fun FormularioEditarRutaTraslado(
     cargandoComunas: Boolean = false,
     errorComunas: String? = null,
     onReintentarComunas: () -> Unit = {},
-    onGuardar: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?) -> Unit,
+    onEstimarRuta: (suspend (
+        origenDir: String,
+        origenComuna: String?,
+        latOrig: Double?,
+        lngOrig: Double?,
+        destinoDir: String,
+        destinoComuna: String?,
+        latDest: Double?,
+        lngDest: Double?
+    ) -> EstimacionRuta)? = null,
+    onGuardar: (UbicacionRequestDto, UbicacionRequestDto, String, String, String?, String?, EstimacionRuta?) -> Unit,
     onVolver: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val claveEstado = remember(
         traslado.id,
         traslado.origen?.comunaId,
@@ -739,7 +952,8 @@ fun FormularioEditarRutaTraslado(
         FormHelpers.parsearFechaHoraLocal(traslado.fechaHoraViaje)
     }
     val duracionInicial = remember(claveEstado) {
-        FormHelpers.calcularDuracionMinutos(traslado.fechaHoraViaje, traslado.fechaHoraTerminoEstimado, 60L)
+        traslado.duracionEstimadaMinutos?.toLong()
+            ?: FormHelpers.calcularDuracionMinutos(traslado.fechaHoraViaje, traslado.fechaHoraTerminoEstimado, 60L)
     }
 
     var comunaOrigenTexto by rememberSaveable(claveEstado) {
@@ -767,9 +981,12 @@ fun FormularioEditarRutaTraslado(
     var fechaSeleccionada by remember(claveEstado) { mutableStateOf(parsedInicial?.first ?: LocalDate.now()) }
     var horaSeleccionada by remember(claveEstado) { mutableStateOf(parsedInicial?.second ?: LocalTime.of(9, 0)) }
     var duracionMinutos by rememberSaveable(claveEstado) { mutableStateOf(duracionInicial.toString()) }
+    var duracionEditadaManual by rememberSaveable(claveEstado) { mutableStateOf(false) }
     var numeroVuelo by rememberSaveable(claveEstado) { mutableStateOf(traslado.numeroVuelo.orEmpty()) }
     var motivoEdicion by rememberSaveable(claveEstado) { mutableStateOf("") }
     var errorLocal by rememberSaveable(claveEstado) { mutableStateOf("") }
+    var estimacionEditada by remember(claveEstado) { mutableStateOf<EstimacionRuta?>(null) }
+    var calculandoRuta by remember(claveEstado) { mutableStateOf(false) }
 
     LaunchedEffect(comunas, claveEstado) {
         if (!comunaOrigenEditada && comunaOrigenTexto.isBlank()) {
@@ -783,6 +1000,50 @@ fun FormularioEditarRutaTraslado(
                 comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(it.nombreComuna)
                 comunaDestinoIdSeleccionada = it.idComuna
             }
+        }
+    }
+
+    val origenCambio = nuevoOrigen.trim() != traslado.origen?.direccionSegura.orEmpty().trim() ||
+        comunaOrigenEditada
+    val destinoCambio = nuevoDestino.trim() != traslado.destino?.direccionSegura.orEmpty().trim() ||
+        comunaDestinoEditada
+
+    LaunchedEffect(
+        nuevoOrigen,
+        comunaOrigenTexto,
+        nuevoDestino,
+        comunaDestinoTexto,
+        onEstimarRuta
+    ) {
+        if (onEstimarRuta == null) return@LaunchedEffect
+        val origDir = nuevoOrigen.trim()
+        val destDir = nuevoDestino.trim()
+        if (origDir.length < 4 || destDir.length < 4) return@LaunchedEffect
+        delay(650.milliseconds)
+        calculandoRuta = true
+        try {
+            val origComuna = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto).ifBlank {
+                comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
+            }
+            val destComuna = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto).ifBlank {
+                comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
+            }
+            val res = onEstimarRuta(
+                origDir,
+                origComuna,
+                if (origenCambio) null else traslado.origen?.latitud,
+                if (origenCambio) null else traslado.origen?.longitud,
+                destDir,
+                destComuna,
+                if (destinoCambio) null else traslado.destino?.latitud,
+                if (destinoCambio) null else traslado.destino?.longitud
+            )
+            estimacionEditada = res
+            if (!duracionEditadaManual) {
+                duracionMinutos = res.duracionMinutos.toString()
+            }
+        } finally {
+            calculandoRuta = false
         }
     }
 
@@ -819,6 +1080,7 @@ fun FormularioEditarRutaTraslado(
                 comunaOrigenTexto = nuevo
                 comunaOrigenEditada = true
                 comunaOrigenIdSeleccionada = null
+                duracionEditadaManual = false
             },
             suggestions = sugerenciasOrigen,
             suggestionLabel = { FormHelpers.etiquetaComuna(it) },
@@ -826,6 +1088,7 @@ fun FormularioEditarRutaTraslado(
                 comunaOrigenTexto = FormHelpers.normalizarTextoCatalogo(comuna.nombreComuna)
                 comunaOrigenEditada = true
                 comunaOrigenIdSeleccionada = comuna.idComuna
+                duracionEditadaManual = false
             },
             placeholder = if (!comunaOrigenEditada && traslado.origen?.comunaId != null && comunaOrigenTexto.isBlank()) {
                 "Comuna actual (#${traslado.origen.comunaId}) · escribe para cambiar"
@@ -838,7 +1101,10 @@ fun FormularioEditarRutaTraslado(
 
         OutlinedTextField(
             value = nuevoOrigen,
-            onValueChange = { nuevoOrigen = it },
+            onValueChange = {
+                nuevoOrigen = it
+                duracionEditadaManual = false
+            },
             label = { Text("Dirección Origen") },
             modifier = Modifier.fillMaxWidth()
         )
@@ -850,6 +1116,7 @@ fun FormularioEditarRutaTraslado(
                 comunaDestinoTexto = nuevo
                 comunaDestinoEditada = true
                 comunaDestinoIdSeleccionada = null
+                duracionEditadaManual = false
             },
             suggestions = sugerenciasDestino,
             suggestionLabel = { FormHelpers.etiquetaComuna(it) },
@@ -857,6 +1124,7 @@ fun FormularioEditarRutaTraslado(
                 comunaDestinoTexto = FormHelpers.normalizarTextoCatalogo(comuna.nombreComuna)
                 comunaDestinoEditada = true
                 comunaDestinoIdSeleccionada = comuna.idComuna
+                duracionEditadaManual = false
             },
             placeholder = if (!comunaDestinoEditada && traslado.destino?.comunaId != null && comunaDestinoTexto.isBlank()) {
                 "Comuna actual (#${traslado.destino.comunaId}) · escribe para cambiar"
@@ -869,10 +1137,62 @@ fun FormularioEditarRutaTraslado(
 
         OutlinedTextField(
             value = nuevoDestino,
-            onValueChange = { nuevoDestino = it },
+            onValueChange = {
+                nuevoDestino = it
+                duracionEditadaManual = false
+            },
             label = { Text("Dirección Destino") },
             modifier = Modifier.fillMaxWidth()
         )
+
+        if (onEstimarRuta != null) {
+            BloqueResumenRutaYTarifa(
+                distanciaKm = estimacionEditada?.distanciaKm ?: traslado.distanciaKm,
+                duracionEstimadaMinutos = estimacionEditada?.duracionMinutos ?: traslado.duracionEstimadaMinutos,
+                montoCalculado = estimacionEditada?.montoCalculado ?: traslado.montoVigente,
+                fuenteRuta = estimacionEditada?.fuente?.codigo ?: traslado.fuenteRuta,
+                calculandoRuta = calculandoRuta,
+                titulo = "Nueva estimación de ruta y tarifa"
+            )
+            OutlinedButton(
+                onClick = {
+                    val origDir = nuevoOrigen.trim()
+                    val destDir = nuevoDestino.trim()
+                    if (origDir.isNotBlank() && destDir.isNotBlank()) {
+                        scope.launch {
+                            calculandoRuta = true
+                            try {
+                                val origComuna = FormHelpers.normalizarTextoCatalogo(comunaOrigenTexto).ifBlank {
+                                    comunas.find { it.idComuna == traslado.origen?.comunaId }?.nombreComuna
+                                }
+                                val destComuna = FormHelpers.normalizarTextoCatalogo(comunaDestinoTexto).ifBlank {
+                                    comunas.find { it.idComuna == traslado.destino?.comunaId }?.nombreComuna
+                                }
+                                val res = onEstimarRuta(
+                                    origDir,
+                                    origComuna,
+                                    if (origenCambio) null else traslado.origen?.latitud,
+                                    if (origenCambio) null else traslado.origen?.longitud,
+                                    destDir,
+                                    destComuna,
+                                    if (destinoCambio) null else traslado.destino?.latitud,
+                                    if (destinoCambio) null else traslado.destino?.longitud
+                                )
+                                estimacionEditada = res
+                                duracionMinutos = res.duracionMinutos.toString()
+                                duracionEditadaManual = false
+                            } finally {
+                                calculandoRuta = false
+                            }
+                        }
+                    }
+                },
+                enabled = !cargando && !calculandoRuta && nuevoOrigen.isNotBlank() && nuevoDestino.isNotBlank(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (calculandoRuta) "Calculando ruta..." else "Recalcular distancia, tiempo y tarifa")
+            }
+        }
 
         val fechaHoraSinCambios = remember(claveEstado, fechaSeleccionada, horaSeleccionada) {
             parsedInicial != null &&
@@ -893,8 +1213,14 @@ fun FormularioEditarRutaTraslado(
 
         OutlinedTextField(
             value = duracionMinutos,
-            onValueChange = { duracionMinutos = it.filter { ch -> ch.isDigit() } },
+            onValueChange = {
+                duracionMinutos = it.filter { ch -> ch.isDigit() }
+                duracionEditadaManual = true
+            },
             label = { Text("Duración estimada (minutos)") },
+            supportingText = {
+                Text("Se completa automáticamente al calcular la ruta; puedes ajustar holgura si aplica.")
+            },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -954,29 +1280,45 @@ fun FormularioEditarRutaTraslado(
                             errorLocal = "La duración debe ser mayor a 0 minutos."
                         else -> {
                             errorLocal = ""
+                            val latOrig = estimacionEditada?.origenCoords?.latitud
+                                ?: if (!origenCambio) traslado.origen?.latitud else null
+                            val lngOrig = estimacionEditada?.origenCoords?.longitud
+                                ?: if (!origenCambio) traslado.origen?.longitud else null
+                            val latDest = estimacionEditada?.destinoCoords?.latitud
+                                ?: if (!destinoCambio) traslado.destino?.latitud else null
+                            val lngDest = estimacionEditada?.destinoCoords?.longitud
+                                ?: if (!destinoCambio) traslado.destino?.longitud else null
                             val origenReq = if (mantenerOrigId) {
                                 UbicacionRequestDto(
                                     comunaId = idOrigActual,
-                                    direccion = nuevoOrigen.trim()
+                                    direccion = nuevoOrigen.trim(),
+                                    latitud = latOrig,
+                                    longitud = lngOrig
                                 )
                             } else {
                                 FormHelpers.construirUbicacionRequest(
                                     comunaTexto = comunaOrigNorm,
                                     comunasDisponibles = comunas,
                                     direccion = nuevoOrigen.trim(),
+                                    latitud = latOrig,
+                                    longitud = lngOrig,
                                     comunaIdPreferida = comunaOrigenIdSeleccionada
                                 )
                             }
                             val destinoReq = if (mantenerDestId) {
                                 UbicacionRequestDto(
                                     comunaId = idDestActual,
-                                    direccion = nuevoDestino.trim()
+                                    direccion = nuevoDestino.trim(),
+                                    latitud = latDest,
+                                    longitud = lngDest
                                 )
                             } else {
                                 FormHelpers.construirUbicacionRequest(
                                     comunaTexto = comunaDestNorm,
                                     comunasDisponibles = comunas,
                                     direccion = nuevoDestino.trim(),
+                                    latitud = latDest,
+                                    longitud = lngDest,
                                     comunaIdPreferida = comunaDestinoIdSeleccionada
                                 )
                             }
@@ -986,7 +1328,8 @@ fun FormularioEditarRutaTraslado(
                                 rangoIso.first,
                                 rangoIso.second,
                                 FormHelpers.sanitizarNumeroVuelo(numeroVuelo),
-                                motivoEdicion.trim().ifBlank { null }
+                                motivoEdicion.trim().ifBlank { null },
+                                estimacionEditada
                             )
                         }
                     }

@@ -54,6 +54,7 @@ import com.example.proyectobelmonte1.view.components.TrasladoUiRules
 import com.example.proyectobelmonte1.view.components.abrirNavegacionGpsExterna
 import com.example.proyectobelmonte1.viewmodel.AuthViewModel
 import com.example.proyectobelmonte1.viewmodel.ViajeViewModel
+import java.math.BigDecimal
 
 @Composable
 fun ConductorScreen(
@@ -85,6 +86,16 @@ fun ConductorScreen(
     val remotosConductor = remember(viajeViewModel.traslados) {
         viajeViewModel.traslados.filter {
             TrasladoUiRules.normalizarEstado(it.estadoSeguro) != "PENDIENTE"
+        }
+    }
+
+    LaunchedEffect(
+        remotosConductor.map { it.id },
+        viajeViewModel.comunas.size,
+        viajeViewModel.vehiculos.size
+    ) {
+        remotosConductor.forEach { t ->
+            viajeViewModel.asegurarEstimacionRuta(t)
         }
     }
 
@@ -305,6 +316,13 @@ fun ConductorScreen(
                             vehiculo = viajeViewModel.descripcionVehiculo(t.vehiculoId),
                             estado = t.estadoSeguro,
                             numeroVuelo = t.numeroVuelo,
+                            distanciaKm = t.distanciaKm,
+                            duracionEstimadaMinutos = t.duracionEstimadaMinutos,
+                            montoCalculado = t.montoVigente,
+                            estadoPago = t.estadoPagoNormalizado,
+                            numeroBoleta = t.numeroBoleta,
+                            fuenteRuta = t.fuenteRuta,
+                            calculandoRuta = viajeViewModel.estaCalculandoRuta(t.id),
                             cargando = viajeViewModel.cargando,
                             modoOffline = viajeViewModel.usandoCacheOffline,
                             onCambiarEstado = { nuevoEstado, motivo ->
@@ -364,6 +382,13 @@ fun ConductorScreen(
                             vehiculo = viajeViewModel.descripcionVehiculo(v.vehiculoId),
                             estado = v.estado.name,
                             numeroVuelo = v.numeroVuelo,
+                            distanciaKm = v.distanciaKm,
+                            duracionEstimadaMinutos = v.duracionEstimadaMinutos,
+                            montoCalculado = (v.montoPago ?: v.montoCalculado)?.let { BigDecimal.valueOf(it) },
+                            estadoPago = v.estadoPago,
+                            numeroBoleta = v.numeroBoleta,
+                            fuenteRuta = v.fuenteRuta,
+                            calculandoRuta = false,
                             cargando = viajeViewModel.cargando,
                             modoOffline = true,
                             onCambiarEstado = { nuevoEstado, motivo ->
@@ -434,6 +459,13 @@ internal fun TarjetaViajeConductor(
     vehiculo: String,
     estado: String,
     numeroVuelo: String?,
+    distanciaKm: Double? = null,
+    duracionEstimadaMinutos: Int? = null,
+    montoCalculado: BigDecimal? = null,
+    estadoPago: String? = null,
+    numeroBoleta: String? = null,
+    fuenteRuta: String? = null,
+    calculandoRuta: Boolean = false,
     cargando: Boolean,
     modoOffline: Boolean = false,
     onCambiarEstado: (EstadoViaje, String?) -> Unit,
@@ -474,7 +506,15 @@ internal fun TarjetaViajeConductor(
                 fechaInicio = fechaHora,
                 fechaTermino = fechaTermino,
                 pasajeros = pasajero,
-                vehiculo = vehiculo
+                vehiculo = vehiculo,
+                distanciaKm = distanciaKm,
+                duracionEstimadaMinutos = duracionEstimadaMinutos,
+                montoCalculado = montoCalculado,
+                estadoTraslado = estado,
+                estadoPago = estadoPago,
+                numeroBoleta = numeroBoleta,
+                fuenteRuta = fuenteRuta,
+                calculandoRuta = calculandoRuta
             )
 
             if (modoOffline) {

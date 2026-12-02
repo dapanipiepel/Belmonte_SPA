@@ -12,7 +12,7 @@ import com.example.proyectobelmonte1.model.Viaje
 
 @Database(
     entities = [Viaje::class, AvisoNotificacion::class],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 @TypeConverters(EstadoViajeConverter::class)
@@ -161,6 +161,20 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Migración v5 -> v6:
+         * - Añade columnas de ruta estimada (distanciaKm, duracionEstimadaMinutos, fuenteRuta)
+         *   y tarifa calculada automáticamente (montoCalculado) en la caché local `viajes`.
+         */
+        internal val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `distanciaKm` REAL")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `duracionEstimadaMinutos` INTEGER")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `montoCalculado` REAL")
+                db.execSQL("ALTER TABLE `viajes` ADD COLUMN `fuenteRuta` TEXT")
+            }
+        }
+
         fun getDatabase(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instancia = INSTANCE ?: Room.databaseBuilder(
@@ -168,7 +182,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "belmonte_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
 
