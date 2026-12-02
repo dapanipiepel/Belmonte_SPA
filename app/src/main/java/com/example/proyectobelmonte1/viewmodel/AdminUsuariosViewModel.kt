@@ -40,13 +40,18 @@ class AdminUsuariosViewModel(
     private val adminRepository: AdminUsuariosRepository?,
     private val catalogoRepository: CatalogoRepository?,
     private val currentUserIdProvider: () -> Long,
-    private val injectedScope: CoroutineScope? = null
+    private val injectedScope: CoroutineScope? = null,
+    private val onActualizarEmpresaSesionPropia: (suspend (Long, Long?) -> Unit)? = null
 ) : ViewModel() {
 
     internal constructor(container: AppContainer) : this(
         adminRepository = container.adminUsuariosRepository,
         catalogoRepository = container.catalogoRepository,
-        currentUserIdProvider = { container.sessionManager.getCurrentSession()?.idUsuario ?: 0L }
+        currentUserIdProvider = { container.sessionManager.getCurrentSession()?.idUsuario ?: 0L },
+        onActualizarEmpresaSesionPropia = { usuarioId, empresaId ->
+            container.sessionManager.actualizarEmpresaSesionActual(usuarioId, empresaId)
+            container.authRepository?.renovarSesion()
+        }
     )
 
     private val scope: CoroutineScope
@@ -94,6 +99,12 @@ class AdminUsuariosViewModel(
         private set
 
     var empresas by mutableStateOf<List<EmpresaResumenDto>>(emptyList())
+        private set
+
+    var empresasActivasCatalogo by mutableStateOf<List<EmpresaResumenDto>>(emptyList())
+        private set
+
+    var cargandoEmpresasCatalogo by mutableStateOf(false)
         private set
 
     var empresasPagina by mutableIntStateOf(0)
@@ -174,6 +185,8 @@ class AdminUsuariosViewModel(
         invitaciones = emptyList()
         invitacionesFiltroPersonaId = null
         empresas = emptyList()
+        empresasActivasCatalogo = emptyList()
+        cargandoEmpresasCatalogo = false
         empresasPagina = 0
         empresasTotal = 0L
         empresasHayMas = false
@@ -450,6 +463,171 @@ class AdminUsuariosViewModel(
                     is Resultado.ResultadoIncierto -> {
                         if (!esMismaSesion(owner)) return@launch
                         publicarMensaje(res.mensaje)
+                    }
+                }
+            } finally {
+                cargando = false
+            }
+        }
+    }
+
+    fun etiquetaEmpresa(empresaId: Long?): String? {
+        if (empresaId == null) return null
+        val match = empresasActivasCatalogo.firstOrNull { it.idEmpresa == empresaId }
+            ?: empresas.firstOrNull { it.idEmpresa == empresaId }
+        return if (match != null) {
+            "${match.razonSocial} (${match.rutEmpresa})"
+        } else {
+            "Empresa #$empresaId"
+        }
+    }
+
+    fun cargarEmpresasActivasParaAsignacion() {
+        val repo = adminRepository ?: return
+        val owner = asegurarAislamientoUsuario()
+        scope.launch {
+            cargarEmpresasActivasSuspend(repo, owner)
+        }
+    }
+
+    private suspend fun cargarEmpresasActivasSuspend(
+        repo: AdminUsuariosRepository,
+        owner: Long
+    ) {
+        cargandoEmpresasCatalogo = true
+        try {
+            val acumuladas = LinkedHashMap<Long, EmpresaResumenDto>()
+            var pagina = 0
+            var continuar = true
+            var exito = false
+            while (continuar && pagina < MAX_PAGINAS_CATALOGO_EMPRESAS) {
+                when (val res = repo.obtenerEmpresas(
+                    soloActivas = true,
+                    pagina = pagina,
+                    tamano = TAMANO_CATALOGO_EMPRESAS
+                )) {
+                    is Resultado.Exito -> {
+                        if (!esMismaSesion(owner)) return
+                        exito = true
+                        val lista = res.datos.empresas.orEmpty().filter { it.activa }
+                        lista.forEach { acumuladas[it.idEmpresa] = it }
+                        continuar = res.datos.hayMas && lista.isNotEmpty()
+                        pagina += 1
+                    }
+                    else -> {
+                        continuar = false
+                    }
+                }
+            }
+            if (exito) {
+                if (esMismaSesion(owner)) {
+                    empresasActivasCatalogo = acumuladas.values.toList()
+                }
+                return
+            }
+            val catRepo = catalogoRepository ?: return
+            when (val resCat = catRepo.obtenerEmpresas(soloActivas = true)) {
+                is Resultado.Exito -> {
+                    if (esMismaSesion(owner)) {
+                        empresasActivasCatalogo = resCat.datos.filter { it.activa }
+                    }
+                }
+                else -> Unit
+            }
+        } finally {
+            cargandoEmpresasCatalogo = false
+        }
+    }
+
+    private fun sincronizarEmpresaEnCatalogoActivo(resumen: EmpresaResumenDto) {
+        empresasActivasCatalogo = if (resumen.activa) {
+            val sinAnterior = empresasActivasCatalogo.filterNot { it.idEmpresa == resumen.idEmpresa }
+            (sinAnterior + resumen).sortedBy { it.razonSocial.lowercase() }
+        } else {
+            empresasActivasCatalogo.filterNot { it.idEmpresa == resumen.idEmpresa }
+        }
+    }
+
+    fun asignarEmpresaUsuario(
+        usuarioId: Long,
+        empresaId: Long?,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        if (bloquearSiOffline(onError)) return
+        val repo = adminRepository ?: run {
+            val msg = "Servicio administrativo no inicializado."
+            publicarMensaje(msg)
+            onError(msg)
+            return
+        }
+        val owner = asegurarAislamientoUsuario()
+        scope.launch {
+            cargando = true
+            try {
+                when (val res = repo.asignarEmpresaUsuario(usuarioId, empresaId)) {
+                    is Resultado.Exito -> {
+                        if (!esMismaSesion(owner)) return@launch
+                        modoOffline = false
+                        val actualizado = res.datos
+                        usuarios = usuarios.map {
+                            if (it.idUsuario == actualizado.idUsuario) actualizado else it
+                        }
+                        if (esUsuarioActual(actualizado.idUsuario)) {
+                            runCatching {
+                                onActualizarEmpresaSesionPropia?.invoke(
+                                    actualizado.idUsuario,
+                                    actualizado.empresaId
+                                )
+                            }
+                        }
+                        when (val recarga = repo.obtenerUsuarios()) {
+                            is Resultado.Exito -> {
+                                if (esMismaSesion(owner)) {
+                                    usuarios = recarga.datos
+                                }
+                            }
+                            else -> Unit
+                        }
+                        val descripcion = if (actualizado.empresaId != null) {
+                            val nombre = etiquetaEmpresa(actualizado.empresaId)
+                                ?: "Empresa #${actualizado.empresaId}"
+                            "Empresa asignada al usuario #$usuarioId: $nombre."
+                        } else {
+                            "Empresa desvinculada del usuario #$usuarioId."
+                        }
+                        publicarMensaje(descripcion)
+                        onSuccess()
+                    }
+                    is Resultado.ErrorRed -> {
+                        if (!esMismaSesion(owner)) return@launch
+                        modoOffline = true
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
+                    }
+                    is Resultado.ErrorNegocio -> {
+                        if (!esMismaSesion(owner)) return@launch
+                        if (!res.sesionExpirada) {
+                            publicarMensaje(res.mensaje)
+                            onError(res.mensaje)
+                            if (res.codigo == 404 || res.codigo == 409) {
+                                when (val recarga = repo.obtenerUsuarios()) {
+                                    is Resultado.Exito -> if (esMismaSesion(owner)) usuarios = recarga.datos
+                                    else -> Unit
+                                }
+                                cargarEmpresasActivasSuspend(repo, owner)
+                            }
+                        }
+                    }
+                    is Resultado.OperacionPendiente -> {
+                        if (!esMismaSesion(owner)) return@launch
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
+                    }
+                    is Resultado.ResultadoIncierto -> {
+                        if (!esMismaSesion(owner)) return@launch
+                        publicarMensaje(res.mensaje)
+                        onError(res.mensaje)
                     }
                 }
             } finally {
@@ -1056,6 +1234,7 @@ class AdminUsuariosViewModel(
                     is Resultado.Exito -> {
                         if (!esMismaSesion(owner)) return@launch
                         modoOffline = false
+                        sincronizarEmpresaEnCatalogoActivo(res.datos.aResumen())
                         publicarMensaje("Empresa ${res.datos.razonSocial} creada correctamente.")
                         onSuccess()
                         cargarEmpresas(pagina = 0)
@@ -1122,9 +1301,11 @@ class AdminUsuariosViewModel(
                         if (!esMismaSesion(owner)) return@launch
                         modoOffline = false
                         empresaDetalleSeleccionada = null
+                        val resumen = res.datos.aResumen()
                         empresas = empresas.map {
-                            if (it.idEmpresa == res.datos.idEmpresa) res.datos.aResumen() else it
+                            if (it.idEmpresa == res.datos.idEmpresa) resumen else it
                         }
+                        sincronizarEmpresaEnCatalogoActivo(resumen)
                         publicarMensaje("Empresa ${res.datos.razonSocial} actualizada.")
                         onSuccess()
                     }
@@ -1176,9 +1357,11 @@ class AdminUsuariosViewModel(
                     is Resultado.Exito -> {
                         if (!esMismaSesion(owner)) return@launch
                         modoOffline = false
+                        val resumen = res.datos.aResumen()
                         empresas = empresas.map {
-                            if (it.idEmpresa == res.datos.idEmpresa) res.datos.aResumen() else it
+                            if (it.idEmpresa == res.datos.idEmpresa) resumen else it
                         }
+                        sincronizarEmpresaEnCatalogoActivo(resumen)
                         if (empresasSoloActivas && !activa) {
                             empresas = empresas.filterNot { it.idEmpresa == empresaId }
                         }
@@ -1223,6 +1406,8 @@ class AdminUsuariosViewModel(
 
     companion object {
         private const val TAMANO_PAGINA_ADMIN = 20
+        private const val TAMANO_CATALOGO_EMPRESAS = 100
+        private const val MAX_PAGINAS_CATALOGO_EMPRESAS = 5
         const val MENSAJE_BLOQUEO_OFFLINE =
             "Modo offline: las acciones administrativas requieren conexión con el servidor."
         const val MENSAJE_PROTECCION_AUTO_DESACTIVACION =

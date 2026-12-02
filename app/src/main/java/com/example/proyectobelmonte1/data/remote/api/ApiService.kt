@@ -1,6 +1,7 @@
 package com.example.proyectobelmonte1.data.remote.api
 
 import com.example.proyectobelmonte1.data.remote.dto.ActivarCuentaRequest
+import com.example.proyectobelmonte1.data.remote.dto.AsignarEmpresaUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroRequest
@@ -145,6 +146,12 @@ interface ApiService {
         @Path("id") id: Long,
         @Header("Idempotency-Key") idempotencyKey: String,
         @Body request: CambiarRolUsuarioRequest
+    ): Response<UsuarioAuthDto>
+
+    @PATCH("api/usuarios/{id}/empresa")
+    suspend fun asignarEmpresaUsuario(
+        @Path("id") id: Long,
+        @Body request: AsignarEmpresaUsuarioRequest
     ): Response<UsuarioAuthDto>
 
     @GET("api/usuarios/operaciones/cambio")

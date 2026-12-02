@@ -33,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.proyectobelmonte1.data.remote.dto.EmpresaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.PersonaResumenDto
 import com.example.proyectobelmonte1.data.remote.dto.RolDto
 import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
@@ -50,23 +51,33 @@ fun AdminUsuariosSection(
     var mostrarAltaDirecta by rememberSaveable { mutableStateOf(false) }
     var mostrarCorreoPrueba by rememberSaveable { mutableStateOf(false) }
     var usuarioParaCambiarRol by remember { mutableStateOf<UsuarioAuthDto?>(null) }
+    var usuarioParaAsignarEmpresa by remember { mutableStateOf<UsuarioAuthDto?>(null) }
     var usuarioAutoDesactivar by remember { mutableStateOf<UsuarioAuthDto?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.cargarUsuariosYRoles()
+        viewModel.cargarEmpresasActivasParaAsignacion()
     }
 
     val offlineEfectivo = modoOffline || viewModel.modoOffline
-    val usuariosFiltrados = remember(viewModel.usuarios, consulta) {
+    val usuariosFiltrados = remember(
+        viewModel.usuarios,
+        viewModel.empresasActivasCatalogo,
+        viewModel.empresas,
+        consulta
+    ) {
         val q = consulta.trim().lowercase()
         if (q.isEmpty()) {
             viewModel.usuarios
         } else {
             viewModel.usuarios.filter { u ->
+                val empresaLabel = viewModel.etiquetaEmpresa(u.empresaId)?.lowercase().orEmpty()
                 (u.nombreCompleto ?: "").lowercase().contains(q) ||
                     (u.email ?: "").lowercase().contains(q) ||
                     (u.rol ?: "").lowercase().contains(q) ||
-                    u.idUsuario.toString().contains(q)
+                    u.idUsuario.toString().contains(q) ||
+                    (u.empresaId?.toString()?.contains(q) == true) ||
+                    empresaLabel.contains(q)
             }
         }
     }
@@ -87,7 +98,10 @@ fun AdminUsuariosSection(
                 color = MaterialTheme.colorScheme.onBackground
             )
             TextButton(
-                onClick = { viewModel.cargarUsuariosYRoles() },
+                onClick = {
+                    viewModel.cargarUsuariosYRoles()
+                    viewModel.cargarEmpresasActivasParaAsignacion()
+                },
                 enabled = !viewModel.cargando
             ) {
                 Text("Recargar")
@@ -130,7 +144,7 @@ fun AdminUsuariosSection(
         OutlinedTextField(
             value = consulta,
             onValueChange = { consulta = it },
-            label = { Text("Filtrar por nombre, correo o rol") },
+            label = { Text("Filtrar por nombre, correo, rol o empresa") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
@@ -151,6 +165,7 @@ fun AdminUsuariosSection(
                 val esActual = viewModel.esUsuarioActual(usuario.idUsuario)
                 TarjetaUsuarioAdmin(
                     usuario = usuario,
+                    empresaAsignadaTexto = viewModel.etiquetaEmpresa(usuario.empresaId),
                     esUsuarioActual = esActual,
                     cargando = viewModel.cargando,
                     modoOffline = offlineEfectivo,
@@ -165,6 +180,12 @@ fun AdminUsuariosSection(
                         }
                     },
                     onCambiarRol = { usuarioParaCambiarRol = usuario },
+                    onAsignarEmpresa = {
+                        if (viewModel.empresasActivasCatalogo.isEmpty() && !viewModel.cargandoEmpresasCatalogo) {
+                            viewModel.cargarEmpresasActivasParaAsignacion()
+                        }
+                        usuarioParaAsignarEmpresa = usuario
+                    },
                     onVerSesiones = { viewModel.cargarSesionesUsuario(usuario.idUsuario) }
                 )
             }
@@ -223,6 +244,28 @@ fun AdminUsuariosSection(
         )
     }
 
+    usuarioParaAsignarEmpresa?.let { u ->
+        DialogoAsignarEmpresaUsuario(
+            usuario = u,
+            empresaActualTexto = viewModel.etiquetaEmpresa(u.empresaId),
+            esUsuarioActual = viewModel.esUsuarioActual(u.idUsuario),
+            empresasActivas = viewModel.empresasActivasCatalogo,
+            cargandoEmpresas = viewModel.cargandoEmpresasCatalogo,
+            cargando = viewModel.cargando,
+            modoOffline = offlineEfectivo,
+            onRecargarEmpresas = { viewModel.cargarEmpresasActivasParaAsignacion() },
+            onDismiss = { usuarioParaAsignarEmpresa = null },
+            onGuardarEmpresa = { empresaId, onError ->
+                viewModel.asignarEmpresaUsuario(
+                    usuarioId = u.idUsuario,
+                    empresaId = empresaId,
+                    onSuccess = { usuarioParaAsignarEmpresa = null },
+                    onError = onError
+                )
+            }
+        )
+    }
+
     if (viewModel.usuarioSesionesId != null) {
         val targetId = viewModel.usuarioSesionesId!!
         DialogoSesionesUsuarioAdmin(
@@ -272,11 +315,13 @@ fun AdminUsuariosSection(
 @Composable
 private fun TarjetaUsuarioAdmin(
     usuario: UsuarioAuthDto,
+    empresaAsignadaTexto: String?,
     esUsuarioActual: Boolean,
     cargando: Boolean,
     modoOffline: Boolean,
     onToggleEstado: () -> Unit,
     onCambiarRol: () -> Unit,
+    onAsignarEmpresa: () -> Unit,
     onVerSesiones: () -> Unit
 ) {
     Card(
@@ -309,6 +354,21 @@ private fun TarjetaUsuarioAdmin(
                 text = "${usuario.email ?: "Sin correo"} · Rol: ${usuario.rol ?: "-"} · Persona #${usuario.idPersona}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Text(
+                text = if (empresaAsignadaTexto != null) {
+                    "Empresa: $empresaAsignadaTexto"
+                } else {
+                    "Empresa: Sin asignar"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (empresaAsignadaTexto != null) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (empresaAsignadaTexto != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
             )
 
             if (usuario.rol.equals("CONDUCTOR", ignoreCase = true) &&
@@ -347,15 +407,156 @@ private fun TarjetaUsuarioAdmin(
                 ) {
                     Text("Cambiar rol")
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onAsignarEmpresa,
+                    enabled = !cargando && !modoOffline,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (usuario.empresaId != null) "Cambiar empresa" else "Asignar empresa")
+                }
                 TextButton(
                     onClick = onVerSesiones,
-                    enabled = !cargando && !modoOffline
+                    enabled = !cargando && !modoOffline,
+                    modifier = Modifier.weight(1f)
                 ) {
                     Text("Sesiones")
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DialogoAsignarEmpresaUsuario(
+    usuario: UsuarioAuthDto,
+    empresaActualTexto: String?,
+    esUsuarioActual: Boolean,
+    empresasActivas: List<EmpresaResumenDto>,
+    cargandoEmpresas: Boolean,
+    cargando: Boolean,
+    modoOffline: Boolean,
+    onRecargarEmpresas: () -> Unit,
+    onDismiss: () -> Unit,
+    onGuardarEmpresa: (empresaId: Long?, onError: (String) -> Unit) -> Unit
+) {
+    var empresaSeleccionada by remember(empresasActivas, usuario) {
+        mutableStateOf(
+            empresasActivas.firstOrNull { it.idEmpresa == usuario.empresaId }
+                ?: empresasActivas.firstOrNull()
+        )
+    }
+    var errorLocal by rememberSaveable(usuario.idUsuario) { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!cargando) onDismiss() },
+        title = { Text("Empresa del usuario · #${usuario.idUsuario}") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "${usuario.nombreCompleto ?: usuario.email ?: "Usuario"} (${usuario.rol ?: "-"})",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = if (empresaActualTexto != null) {
+                        "Vinculación actual: $empresaActualTexto"
+                    } else {
+                        "Vinculación actual: Sin empresa asignada"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (esUsuarioActual) {
+                    Text(
+                        text = "Al guardar se sincronizará tu sesión actual para reflejar la empresa autorizada en pagos de facturas.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
+
+                if (errorLocal.isNotBlank()) {
+                    Text(
+                        text = errorLocal,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+
+                SelectorDropdown(
+                    label = "Empresa activa",
+                    items = empresasActivas,
+                    selectedItem = empresaSeleccionada,
+                    itemLabel = { e -> "${e.razonSocial} (${e.rutEmpresa}) · #${e.idEmpresa}" },
+                    onSelect = {
+                        empresaSeleccionada = it
+                        errorLocal = ""
+                    },
+                    emptyText = if (cargandoEmpresas) {
+                        "Cargando empresas activas..."
+                    } else {
+                        "No hay empresas activas disponibles"
+                    },
+                    enabled = !cargando && !modoOffline
+                )
+
+                if (empresasActivas.isEmpty() && !cargandoEmpresas) {
+                    TextButton(
+                        onClick = onRecargarEmpresas,
+                        enabled = !cargando && !modoOffline
+                    ) {
+                        Text("Recargar empresas activas")
+                    }
+                }
+
+                if (usuario.empresaId != null) {
+                    HorizontalDivider()
+                    OutlinedButton(
+                        onClick = {
+                            errorLocal = ""
+                            onGuardarEmpresa(null) { err -> errorLocal = err }
+                        },
+                        enabled = !cargando && !modoOffline,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Desvincular empresa")
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val destino = empresaSeleccionada ?: return@Button
+                    errorLocal = ""
+                    onGuardarEmpresa(destino.idEmpresa) { err -> errorLocal = err }
+                },
+                enabled = !cargando && !modoOffline && empresaSeleccionada != null
+            ) {
+                Text(if (cargando) "Guardando..." else "Asignar empresa")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                enabled = !cargando
+            ) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @Composable

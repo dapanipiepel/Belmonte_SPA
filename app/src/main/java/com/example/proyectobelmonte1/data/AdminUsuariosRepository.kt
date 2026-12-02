@@ -3,6 +3,7 @@ package com.example.proyectobelmonte1.data
 import com.example.proyectobelmonte1.data.remote.ApiErrorParser
 import com.example.proyectobelmonte1.data.remote.IdempotencyKeyStore
 import com.example.proyectobelmonte1.data.remote.api.ApiService
+import com.example.proyectobelmonte1.data.remote.dto.AsignarEmpresaUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoEmpresaRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarEstadoRequest
 import com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest
@@ -113,6 +114,24 @@ class AdminUsuariosRepository(
                 id = usuarioId,
                 idempotencyKey = clave,
                 request = CambiarRolUsuarioRequest(rolId = rolId)
+            )
+        }
+    }
+
+    suspend fun asignarEmpresaUsuario(
+        usuarioId: Long,
+        empresaId: Long?
+    ): Resultado<UsuarioAuthDto> {
+        if (usuarioId <= 0L) {
+            return Resultado.ErrorNegocio(400, "Identificador de usuario inválido.")
+        }
+        if (empresaId != null && empresaId <= 0L) {
+            return Resultado.ErrorNegocio(400, "Identificador de empresa inválido.")
+        }
+        return ejecutarLecturaRequerida("Sin conexión al actualizar la empresa del usuario.") {
+            apiService.asignarEmpresaUsuario(
+                id = usuarioId,
+                request = AsignarEmpresaUsuarioRequest(empresaId = empresaId)
             )
         }
     }

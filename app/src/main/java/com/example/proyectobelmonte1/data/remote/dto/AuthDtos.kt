@@ -17,7 +17,8 @@ data class UsuarioAuthDto(
     @SerializedName(value = "promedioCalificacionConductor", alternate = ["promedioCalificacion"])
     val promedioCalificacionConductor: Double? = null,
     @SerializedName(value = "totalEvaluacionesConductor", alternate = ["totalEvaluaciones"])
-    val totalEvaluacionesConductor: Int? = null
+    val totalEvaluacionesConductor: Int? = null,
+    @SerializedName("empresaId") val empresaId: Long? = null
 ) {
     val esActivo: Boolean
         get() = activo == 1

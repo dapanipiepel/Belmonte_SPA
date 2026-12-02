@@ -1,6 +1,7 @@
 package com.example.proyectobelmonte1
 
 import com.example.proyectobelmonte1.data.aViaje
+import com.example.proyectobelmonte1.data.remote.dto.AsignarEmpresaUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
 import com.example.proyectobelmonte1.data.remote.dto.CrearPasajeroRequest
@@ -13,10 +14,13 @@ import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoVehiculoDto
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.UbicacionRequestDto
+import com.example.proyectobelmonte1.data.remote.dto.UsuarioAuthDto
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoRequest
 import com.example.proyectobelmonte1.data.remote.dto.VehiculoResponse
 import com.example.proyectobelmonte1.data.session.SessionManager
+import com.example.proyectobelmonte1.data.session.UserSession
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -271,5 +275,65 @@ class DtoSerializationTest {
             )
         )
         assertTrue(editarConVuelo.contains("\"numeroVuelo\":\"LA100\""))
+    }
+
+    @Test
+    fun serializaYDeserializaEmpresaIdEnUsuarioSesionYRequestPatch() {
+        val authJsonConEmpresa = """
+            {
+              "accessToken": "eyJhbGciOiJIUzI1NiJ9.eyJzZXNzaW9uSWQiOiJzZXMtZW1wIn0.sig",
+              "tokenType": "Bearer",
+              "expiresIn": 3600,
+              "usuario": {
+                "idUsuario": 1,
+                "idPersona": 10,
+                "nombreCompleto": "Admin Empresa",
+                "email": "admin@belmonte.cl",
+                "rol": "ADMINISTRADOR",
+                "activo": 1,
+                "empresaId": 7
+              }
+            }
+        """.trimIndent()
+
+        val authConEmpresa = gson.fromJson(authJsonConEmpresa, AuthResponse::class.java)
+        assertEquals(7L, authConEmpresa.usuario.empresaId)
+
+        val usuarioSinEmpresa = gson.fromJson(
+            """{"idUsuario":2,"idPersona":11,"nombreCompleto":"Sin Emp","email":"s@b.cl","rol":"SOLICITANTE","activo":1,"empresaId":null}""",
+            UsuarioAuthDto::class.java
+        )
+        assertNull(usuarioSinEmpresa.empresaId)
+
+        val sesionJson = gson.toJson(
+            UserSession(
+                accessToken = "tok",
+                expiresAtEpochMillis = 9999999999L,
+                idUsuario = 1L,
+                idPersona = 10L,
+                nombreCompleto = "Admin Empresa",
+                email = "admin@belmonte.cl",
+                rol = "ADMINISTRADOR",
+                activo = 1,
+                empresaId = 7L
+            )
+        )
+        val sesionRestaurada = gson.fromJson(sesionJson, UserSession::class.java)
+        assertEquals(7L, sesionRestaurada.empresaId)
+
+        // PATCH /api/usuarios/{id}/empresa con Long
+        val reqAsignarJson = gson.toJson(AsignarEmpresaUsuarioRequest(empresaId = 7L))
+        assertEquals("""{"empresaId":7}""", reqAsignarJson)
+        val reqAsignarParsed = gson.fromJson(reqAsignarJson, AsignarEmpresaUsuarioRequest::class.java)
+        assertEquals(7L, reqAsignarParsed.empresaId)
+
+        // PATCH /api/usuarios/{id}/empresa con null debe incluir explícitamente {"empresaId":null}
+        val reqDesvincularJson = gson.toJson(AsignarEmpresaUsuarioRequest(empresaId = null))
+        assertEquals("""{"empresaId":null}""", reqDesvincularJson)
+        val jsonObj = JsonParser.parseString(reqDesvincularJson).asJsonObject
+        assertTrue(jsonObj.has("empresaId"))
+        assertTrue(jsonObj.get("empresaId").isJsonNull)
+        val reqDesvincularParsed = gson.fromJson(reqDesvincularJson, AsignarEmpresaUsuarioRequest::class.java)
+        assertNull(reqDesvincularParsed.empresaId)
     }
 }

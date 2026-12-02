@@ -56,6 +56,9 @@ class AuthViewModel(
     private val _userName = MutableStateFlow("")
     val userName: StateFlow<String> = _userName.asStateFlow()
 
+    private val _userEmpresaId = MutableStateFlow<Long?>(null)
+    val userEmpresaId: StateFlow<Long?> = _userEmpresaId.asStateFlow()
+
     var sesionesActivas by mutableStateOf<List<ResumenSesionDto>>(emptyList())
         private set
 
@@ -74,6 +77,7 @@ class AuthViewModel(
                 _userEmail.value = session?.email.orEmpty()
                 _userRole.value = session?.rol.orEmpty()
                 _userName.value = session?.nombreCompleto.orEmpty()
+                _userEmpresaId.value = session?.empresaId
             }
         }
     }
@@ -109,6 +113,7 @@ class AuthViewModel(
         _userEmail.value = ""
         _userRole.value = ""
         _userName.value = ""
+        _userEmpresaId.value = null
         sesionesActivas = emptyList()
         sesionActualId = null
         cargandoSesiones = false

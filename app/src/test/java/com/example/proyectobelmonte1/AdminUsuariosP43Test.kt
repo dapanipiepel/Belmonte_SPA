@@ -5,6 +5,7 @@ import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.remote.IdempotencyKeyStore
 import com.example.proyectobelmonte1.data.remote.api.ApiService
 import com.example.proyectobelmonte1.data.remote.dto.ActivarCuentaRequest
+import com.example.proyectobelmonte1.data.remote.dto.AsignarEmpresaUsuarioRequest
 import com.example.proyectobelmonte1.data.remote.dto.AsignarTrasladoRequest
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
 import com.example.proyectobelmonte1.data.remote.dto.BusquedaPasajeroRequest
@@ -67,6 +68,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
@@ -424,17 +426,147 @@ class AdminUsuariosP43Test {
         assertTrue(vm.mensaje.contains("404"))
     }
 
+    @Test
+    fun asignarYDesvincularEmpresaActualizaListadoYSesionPropiaYRefrescaUsuarios() = runBlocking {
+        val requestsRecibidos = mutableListOf<Pair<Long, Long?>>()
+        var usuariosRemotos = listOf(
+            usuarioEjemplo(1L, activo = 1, rol = "ADMINISTRADOR", empresaId = null),
+            usuarioEjemplo(2L, activo = 1, rol = "SOLICITANTE", empresaId = 5L)
+        )
+        var recargasUsuarios = 0
+
+        val api = object : StubAdminApiService() {
+            override suspend fun obtenerUsuarios(): Response<List<UsuarioAuthDto>> {
+                recargasUsuarios++
+                return Response.success(usuariosRemotos)
+            }
+
+            override suspend fun obtenerRoles(): Response<List<RolDto>> =
+                Response.success(listOf(RolDto(1L, "ADMINISTRADOR"), RolDto(2L, "SOLICITANTE")))
+
+            override suspend fun obtenerEmpresasAdmin(
+                q: String?,
+                rut: String?,
+                razonSocial: String?,
+                soloActivas: Boolean?,
+                pagina: Int?,
+                tamano: Int?
+            ): Response<JsonElement> {
+                val json = """
+                    {
+                      "empresas": [
+                        {"idEmpresa": 5, "rutEmpresa": "76111111-1", "razonSocial": "Belmonte SPA", "activa": true},
+                        {"idEmpresa": 6, "rutEmpresa": "76222222-2", "razonSocial": "Inactiva Ltda", "activa": false}
+                      ],
+                      "pagina": 0,
+                      "tamano": 100,
+                      "total": 2,
+                      "totalPaginas": 1,
+                      "hayMas": false
+                    }
+                """.trimIndent()
+                return Response.success(JsonParser.parseString(json))
+            }
+
+            override suspend fun asignarEmpresaUsuario(
+                id: Long,
+                request: AsignarEmpresaUsuarioRequest
+            ): Response<UsuarioAuthDto> {
+                requestsRecibidos.add(id to request.empresaId)
+                val actualizado = usuariosRemotos.first { it.idUsuario == id }
+                    .copy(empresaId = request.empresaId)
+                usuariosRemotos = usuariosRemotos.map {
+                    if (it.idUsuario == id) actualizado else it
+                }
+                return Response.success(actualizado)
+            }
+        }
+
+        val eventosSesionPropia = mutableListOf<Pair<Long, Long?>>()
+        val vm = AdminUsuariosViewModel(
+            adminRepository = AdminUsuariosRepository(api, gson = gson),
+            catalogoRepository = null,
+            currentUserIdProvider = { 1L },
+            injectedScope = CoroutineScope(Dispatchers.Unconfined),
+            onActualizarEmpresaSesionPropia = { uId, empId ->
+                eventosSesionPropia.add(uId to empId)
+            }
+        )
+
+        vm.cargarUsuariosYRoles()
+        vm.cargarEmpresasActivasParaAsignacion()
+        assertEquals(1, vm.empresasActivasCatalogo.size)
+        assertEquals("Belmonte SPA (76111111-1)", vm.etiquetaEmpresa(5L))
+        assertEquals("Empresa #99", vm.etiquetaEmpresa(99L))
+        assertNull(vm.etiquetaEmpresa(null))
+
+        // 1) Asignar empresa al propio administrador (id=1): debe sincronizar sesión propia y recargar usuarios
+        var exitoAsignacion = false
+        vm.asignarEmpresaUsuario(usuarioId = 1L, empresaId = 5L, onSuccess = { exitoAsignacion = true })
+        assertTrue(exitoAsignacion)
+        assertEquals(listOf(1L to 5L), requestsRecibidos)
+        assertEquals(listOf(1L to 5L), eventosSesionPropia)
+        assertEquals(5L, vm.usuarios.first { it.idUsuario == 1L }.empresaId)
+        assertTrue(vm.mensaje.contains("Belmonte SPA"))
+
+        // 2) Desvincular empresa de otro usuario (id=2): NO debe tocar la sesión del admin actual
+        var exitoDesvinculacion = false
+        vm.asignarEmpresaUsuario(usuarioId = 2L, empresaId = null, onSuccess = { exitoDesvinculacion = true })
+        assertTrue(exitoDesvinculacion)
+        assertEquals(listOf(1L to 5L, 2L to null), requestsRecibidos)
+        assertEquals(listOf(1L to 5L), eventosSesionPropia)
+        assertNull(vm.usuarios.first { it.idUsuario == 2L }.empresaId)
+        assertTrue(vm.mensaje.contains("desvinculada"))
+        assertEquals(3, recargasUsuarios)
+    }
+
+    @Test
+    fun asignarEmpresaUsuarioManejaErroresHttpYRed() = runBlocking {
+        val api409 = object : StubAdminApiService() {
+            override suspend fun asignarEmpresaUsuario(
+                id: Long,
+                request: AsignarEmpresaUsuarioRequest
+            ): Response<UsuarioAuthDto> = Response.error(
+                409,
+                """{"error":"La empresa seleccionada está inactiva"}""".toResponseBody("application/json".toMediaType())
+            )
+        }
+        val repo409 = AdminUsuariosRepository(api409, gson = gson)
+        val res409 = repo409.asignarEmpresaUsuario(1L, 9L)
+        assertTrue(res409 is Resultado.ErrorNegocio)
+        assertEquals(409, (res409 as Resultado.ErrorNegocio).codigo)
+        assertTrue(res409.mensaje.contains("inactiva"))
+
+        val apiRed = object : StubAdminApiService() {
+            override suspend fun asignarEmpresaUsuario(
+                id: Long,
+                request: AsignarEmpresaUsuarioRequest
+            ): Response<UsuarioAuthDto> {
+                throw IOException("Sin red")
+            }
+        }
+        val repoRed = AdminUsuariosRepository(apiRed, gson = gson)
+        val resRed = repoRed.asignarEmpresaUsuario(1L, null)
+        assertTrue(resRed is Resultado.ErrorRed)
+
+        val resInvalido = repoRed.asignarEmpresaUsuario(0L, 5L)
+        assertTrue(resInvalido is Resultado.ErrorNegocio)
+        assertEquals(400, (resInvalido as Resultado.ErrorNegocio).codigo)
+    }
+
     private fun usuarioEjemplo(
         id: Long,
         activo: Int = 1,
-        rol: String = "CONDUCTOR"
+        rol: String = "CONDUCTOR",
+        empresaId: Long? = null
     ) = UsuarioAuthDto(
         idUsuario = id,
         idPersona = id + 100L,
         nombreCompleto = "Usuario $id",
         email = "usuario$id@belmonte.cl",
         rol = rol,
-        activo = activo
+        activo = activo,
+        empresaId = empresaId
     )
 
     private open class StubAdminApiService : ApiService {
@@ -453,6 +585,7 @@ class AdminUsuariosP43Test {
         override suspend fun crearUsuarioDirecto(request: CrearUsuarioDirectoRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun cambiarEstadoUsuario(id: Long, idempotencyKey: String, request: CambiarEstadoRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun cambiarRolUsuario(id: Long, idempotencyKey: String, request: CambiarRolUsuarioRequest): Response<UsuarioAuthDto> = TODO()
+        override suspend fun asignarEmpresaUsuario(id: Long, request: AsignarEmpresaUsuarioRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun consultarOperacionCambioUsuario(clave: String): Response<OperacionEstadoResponse> = TODO()
         override suspend fun obtenerSesionesUsuarioAdmin(id: Long): Response<SesionesUsuarioAdminResponse> = TODO()
         override suspend fun revocarSesionUsuarioAdmin(id: Long, sesionId: String): Response<RevocarSesionUsuarioAdminResponse> = TODO()

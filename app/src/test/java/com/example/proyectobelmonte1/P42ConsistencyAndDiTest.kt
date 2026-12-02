@@ -285,6 +285,7 @@ class P42ConsistencyAndDiTest {
         override suspend fun crearUsuarioDirecto(request: com.example.proyectobelmonte1.data.remote.dto.CrearUsuarioDirectoRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun cambiarEstadoUsuario(id: Long, idempotencyKey: String, request: CambiarEstadoRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun cambiarRolUsuario(id: Long, idempotencyKey: String, request: com.example.proyectobelmonte1.data.remote.dto.CambiarRolUsuarioRequest): Response<UsuarioAuthDto> = TODO()
+        override suspend fun asignarEmpresaUsuario(id: Long, request: com.example.proyectobelmonte1.data.remote.dto.AsignarEmpresaUsuarioRequest): Response<UsuarioAuthDto> = TODO()
         override suspend fun consultarOperacionCambioUsuario(clave: String): Response<OperacionEstadoResponse> = TODO()
         override suspend fun obtenerSesionesUsuarioAdmin(id: Long): Response<com.example.proyectobelmonte1.data.remote.dto.SesionesUsuarioAdminResponse> = TODO()
         override suspend fun revocarSesionUsuarioAdmin(id: Long, sesionId: String): Response<com.example.proyectobelmonte1.data.remote.dto.RevocarSesionUsuarioAdminResponse> = TODO()

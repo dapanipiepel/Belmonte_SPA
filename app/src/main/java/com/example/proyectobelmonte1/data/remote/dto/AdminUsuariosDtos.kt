@@ -1,7 +1,12 @@
 package com.example.proyectobelmonte1.data.remote.dto
 
 import com.google.gson.JsonElement
+import com.google.gson.TypeAdapter
+import com.google.gson.annotations.JsonAdapter
 import com.google.gson.annotations.SerializedName
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
 
 // --- ROLES (GET /api/roles) ---
 
@@ -34,6 +39,60 @@ data class CrearUsuarioDirectoRequest(
 data class CambiarRolUsuarioRequest(
     @SerializedName("rolId") val rolId: Long
 )
+
+/**
+ * Solicitud para PATCH /api/usuarios/{id}/empresa.
+ * Usa [AsignarEmpresaUsuarioRequestAdapter] para garantizar que `empresaId = null`
+ * se serialice explícitamente como `{"empresaId":null}` (y no como `{}`) al desvincular una empresa.
+ */
+@JsonAdapter(AsignarEmpresaUsuarioRequestAdapter::class)
+data class AsignarEmpresaUsuarioRequest(
+    @SerializedName("empresaId") val empresaId: Long?
+)
+
+class AsignarEmpresaUsuarioRequestAdapter : TypeAdapter<AsignarEmpresaUsuarioRequest>() {
+    override fun write(out: JsonWriter, value: AsignarEmpresaUsuarioRequest?) {
+        if (value == null) {
+            out.nullValue()
+            return
+        }
+        val prevSerializeNulls = out.serializeNulls
+        out.serializeNulls = true
+        try {
+            out.beginObject()
+            out.name("empresaId")
+            val id = value.empresaId
+            if (id != null) {
+                out.value(id)
+            } else {
+                out.nullValue()
+            }
+            out.endObject()
+        } finally {
+            out.serializeNulls = prevSerializeNulls
+        }
+    }
+
+    override fun read(input: JsonReader): AsignarEmpresaUsuarioRequest {
+        var empresaId: Long? = null
+        input.beginObject()
+        while (input.hasNext()) {
+            when (input.nextName()) {
+                "empresaId" -> {
+                    if (input.peek() == JsonToken.NULL) {
+                        input.nextNull()
+                        empresaId = null
+                    } else {
+                        empresaId = input.nextLong()
+                    }
+                }
+                else -> input.skipValue()
+            }
+        }
+        input.endObject()
+        return AsignarEmpresaUsuarioRequest(empresaId = empresaId)
+    }
+}
 
 data class SesionesUsuarioAdminResponse(
     @SerializedName("usuarioId") val usuarioId: Long,

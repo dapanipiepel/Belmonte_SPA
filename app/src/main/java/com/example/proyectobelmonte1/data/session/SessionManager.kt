@@ -47,7 +47,8 @@ data class UserSession(
     @SerializedName("nombreCompleto") val nombreCompleto: String,
     @SerializedName("email") val email: String,
     @SerializedName("rol") val rol: String,
-    @SerializedName("activo") val activo: Int = 1
+    @SerializedName("activo") val activo: Int = 1,
+    @SerializedName("empresaId") val empresaId: Long? = null
 ) {
     fun estaExpirada(ahoraMillis: Long = System.currentTimeMillis()): Boolean {
         return expiresAtEpochMillis <= ahoraMillis
@@ -348,6 +349,7 @@ class SessionManager internal constructor(
     val tokenFlow: Flow<String?> = sessionState.map { it?.accessToken }
     val userEmailFlow: Flow<String?> = sessionState.map { it?.email }
     val userRoleFlow: Flow<String?> = sessionState.map { it?.rol }
+    val userEmpresaIdFlow: Flow<Long?> = sessionState.map { it?.empresaId }
 
     override suspend fun guardarSesionAuth(
         response: AuthResponse,
@@ -366,11 +368,23 @@ class SessionManager internal constructor(
             nombreCompleto = usuario.nombreCompleto.orEmpty(),
             email = usuario.email.orEmpty(),
             rol = usuario.rol.orEmpty().uppercase(),
-            activo = usuario.activo
+            activo = usuario.activo,
+            empresaId = usuario.empresaId
         )
         _avisoSesionExpirada.value = null
         guardarSesion(session)
         return session
+    }
+
+    suspend fun actualizarEmpresaSesionActual(
+        usuarioId: Long,
+        empresaId: Long?
+    ): UserSession? {
+        val actual = cachedSession ?: return null
+        if (actual.idUsuario != usuarioId) return null
+        val actualizada = actual.copy(empresaId = empresaId)
+        guardarSesion(actualizada)
+        return actualizada
     }
 
     suspend fun guardarSesion(session: UserSession) {

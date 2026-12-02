@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -115,6 +116,7 @@ fun AdministradorScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("ADMINISTRADOR") }
+    val sesionActual by authViewModel.sessionState.collectAsState()
 
     SolicitarPermisoNotificacionesSiCorresponde()
 
@@ -122,6 +124,7 @@ fun AdministradorScreen(
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosVehiculos()
+        resolvedAdminVm.cargarEmpresasActivasParaAsignacion()
     }
 
     LaunchedEffect(viajeViewModel.mensajeEventId) {
@@ -229,7 +232,10 @@ fun AdministradorScreen(
                                     viajeViewModel.cargarCatalogosVehiculos()
                                 }
                             }
-                            SeccionAdmin.USUARIOS -> resolvedAdminVm.cargarUsuariosYRoles()
+                            SeccionAdmin.USUARIOS -> {
+                                resolvedAdminVm.cargarUsuariosYRoles()
+                                resolvedAdminVm.cargarEmpresasActivasParaAsignacion()
+                            }
                             SeccionAdmin.PERSONAS_INVITACIONES -> {
                                 resolvedAdminVm.cargarPersonas(pagina = resolvedAdminVm.personasPagina)
                                 resolvedAdminVm.cargarInvitaciones()
@@ -244,6 +250,22 @@ fun AdministradorScreen(
                     Text(if (viajeViewModel.cargando || resolvedAdminVm.cargando) "Actualizando..." else "Actualizar")
                 }
             }
+
+            val empresaSesionTexto = resolvedAdminVm.etiquetaEmpresa(sesionActual?.empresaId)
+            Text(
+                text = if (empresaSesionTexto != null) {
+                    "Empresa en sesión: $empresaSesionTexto"
+                } else {
+                    "Sin empresa asignada en tu sesión (asígnala en Usuarios para autorizar pagos de facturas)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (empresaSesionTexto != null) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (empresaSesionTexto != null) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -307,7 +329,10 @@ fun AdministradorScreen(
                 onReintentar = {
                     viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
                     when (seccionActiva) {
-                        SeccionAdmin.USUARIOS -> resolvedAdminVm.cargarUsuariosYRoles()
+                        SeccionAdmin.USUARIOS -> {
+                            resolvedAdminVm.cargarUsuariosYRoles()
+                            resolvedAdminVm.cargarEmpresasActivasParaAsignacion()
+                        }
                         SeccionAdmin.PERSONAS_INVITACIONES -> {
                             resolvedAdminVm.cargarPersonas(pagina = resolvedAdminVm.personasPagina)
                             resolvedAdminVm.cargarInvitaciones()
