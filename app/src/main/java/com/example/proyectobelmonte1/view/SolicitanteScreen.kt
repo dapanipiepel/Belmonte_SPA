@@ -35,6 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -122,6 +123,7 @@ fun SolicitanteScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
 
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("SOLICITANTE") }
+    val sesionActual by authViewModel.sessionState.collectAsState()
 
     val sugerenciasComunaOrigen = remember(viajeViewModel.comunas, comunaOrigenTexto) {
         FormHelpers.sugerenciasComunas(viajeViewModel.comunas, comunaOrigenTexto)
@@ -130,7 +132,7 @@ fun SolicitanteScreen(
         FormHelpers.sugerenciasComunas(viajeViewModel.comunas, comunaDestinoTexto)
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(sesionActual?.idUsuario) {
         viajeViewModel.cargarDatos()
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosPasajero()

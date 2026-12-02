@@ -124,7 +124,7 @@ fun AdministradorScreen(
 
     var seccionInicialConsumida by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(sesionActual?.idUsuario) {
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosVehiculos()
@@ -263,13 +263,16 @@ fun AdministradorScreen(
                             SeccionAdmin.USUARIOS -> {
                                 resolvedAdminVm.cargarUsuariosYRoles()
                                 resolvedAdminVm.cargarEmpresasActivasParaAsignacion()
+                                viajeViewModel.reconciliarTrasladosEnSegundoPlano()
                             }
                             SeccionAdmin.PERSONAS_INVITACIONES -> {
                                 resolvedAdminVm.cargarPersonas(pagina = resolvedAdminVm.personasPagina)
                                 resolvedAdminVm.cargarInvitaciones()
+                                viajeViewModel.reconciliarTrasladosEnSegundoPlano()
                             }
                             SeccionAdmin.EMPRESAS -> {
                                 resolvedAdminVm.cargarEmpresas(pagina = resolvedAdminVm.empresasPagina)
+                                viajeViewModel.reconciliarTrasladosEnSegundoPlano()
                             }
                         }
                     },

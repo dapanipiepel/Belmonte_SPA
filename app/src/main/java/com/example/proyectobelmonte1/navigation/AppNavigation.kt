@@ -94,9 +94,12 @@ fun AppNavigation(
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (primerResumeConsumido && resolvedAuthViewModel.sessionState.value?.esActiva == true) {
                     resolvedAuthViewModel.sincronizarFcmToken(forzarConsultaFirebase = false)
-                    resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
-                        trasladoPrioritarioId = trasladoPrioritarioActual()
-                    )
+                    val esperandoRetornoWebpay = resolvedViajeViewModel.pagoWebpayPendiente?.navegadorAbierto == true
+                    if (!esperandoRetornoWebpay) {
+                        resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
+                            trasladoPrioritarioId = trasladoPrioritarioActual()
+                        )
+                    }
                 }
                 primerResumeConsumido = true
             }

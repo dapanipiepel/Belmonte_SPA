@@ -598,6 +598,213 @@ class FcmRecoverableNotificationsTest {
         assertEquals("APROBADO", viajeDao.obtenerViajePorId(ownerId, 200L)?.estadoPago)
     }
 
+    @Test
+    fun reconciliacionPrioritariaSinCambioDeEstadoNoResucitaAvisosHistoricosObsoletos() = runBlocking {
+        val ownerId = 71L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        val trasladoFinalizado = trasladoDemo(300L, "FINALIZADO").copy(
+            estadoPago = "APROBADO",
+            numeroBoleta = "BOL-2026-300"
+        )
+        val historialCompleto = listOf(
+            HistorialTrasladoDto(id = 1L, estado = "ASIGNADO", fechaHora = "2026-12-01T09:00:00Z"),
+            HistorialTrasladoDto(id = 2L, estado = "EN_CURSO", fechaHora = "2026-12-01T09:30:00Z"),
+            HistorialTrasladoDto(id = 3L, estado = "FINALIZADO", fechaHora = "2026-12-01T10:00:00Z")
+        )
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoFinalizado))
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> =
+                Response.success(trasladoFinalizado)
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(historialCompleto)
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { ownerId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        // El usuario ya realizó/conoció la acción (p. ej. confirmó pago sobre un traslado FINALIZADO)
+        notifRepo.registrarAccionPropiaTraslado(ownerId, trasladoFinalizado, marcarAvisosComoLeidos = true)
+
+        // Reconciliar con trasladoPrioritarioId cuando el estado no avanzó NO debe resucitar
+        // ASIGNADO / EN_CURSO / FINALIZADO desde el historial.
+        val rec = notifRepo.reconciliarTraslados(ownerId, trasladoPrioritarioId = 300L)
+        assertTrue("No debe emitir avisos obsoletos cuando no hubo avance de estado", rec.avisosNuevos.isEmpty())
+        assertTrue(notifRepo.obtenerAvisos(ownerId).isEmpty())
+
+        // Tampoco reconciliarDetalleTraslado debe resucitar avisos pasados
+        val recDet = notifRepo.reconciliarDetalleTraslado(ownerId, 300L)
+        assertTrue(recDet.avisosNuevos.isEmpty())
+        assertTrue(notifRepo.obtenerAvisos(ownerId).isEmpty())
+    }
+
+    @Test
+    fun primeraSincronizacionCreaAvisoParaTrasladosActivosSinInundarFinalizados() = runBlocking {
+        val ownerId = 72L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(
+                    listOf(
+                        trasladoDemo(401L, "ASIGNADO").copy(conductorId = ownerId),
+                        trasladoDemo(402L, "EN_CURSO").copy(conductorId = ownerId),
+                        trasladoDemo(403L, "FINALIZADO").copy(conductorId = ownerId),
+                        trasladoDemo(404L, "CANCELADO").copy(conductorId = ownerId)
+                    )
+                )
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> =
+                Response.success(obtenerTraslados().body()!!.first { it.id == id })
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(emptyList())
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { ownerId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        val primera = notifRepo.reconciliarTraslados(ownerId, rolUsuario = "CONDUCTOR")
+        val estadosNuevos = primera.avisosNuevos.map { it.trasladoId to it.estado }.toSet()
+        assertEquals(
+            setOf(401L to "ASIGNADO", 402L to "EN_CURSO"),
+            estadosNuevos
+        )
+
+        // Segunda sincronización sin cambios no duplica avisos
+        val segunda = notifRepo.reconciliarTraslados(ownerId, rolUsuario = "CONDUCTOR")
+        assertTrue(segunda.avisosNuevos.isEmpty())
+        assertEquals(2, notifRepo.obtenerAvisos(ownerId).size)
+    }
+
+    @Test
+    fun reconciliacionMarcaEstadosSuperadosComoLeidosYAccionPropiaLimpiaNoLeidos() = runBlocking {
+        val ownerId = 73L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        var estadoServidor = "ASIGNADO"
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoDemo(501L, estadoServidor).copy(conductorId = ownerId)))
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> =
+                Response.success(trasladoDemo(id, estadoServidor).copy(conductorId = ownerId))
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(
+                    when (estadoServidor) {
+                        "FINALIZADO" -> listOf(
+                            HistorialTrasladoDto(id = 1L, estado = "ASIGNADO", fechaHora = "2026-12-01T10:00:00Z"),
+                            HistorialTrasladoDto(id = 2L, estado = "EN_CURSO", fechaHora = "2026-12-01T10:10:00Z"),
+                            HistorialTrasladoDto(id = 3L, estado = "FINALIZADO", fechaHora = "2026-12-01T10:40:00Z")
+                        )
+                        else -> listOf(
+                            HistorialTrasladoDto(id = 1L, estado = "ASIGNADO", fechaHora = "2026-12-01T10:00:00Z")
+                        )
+                    }
+                )
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { ownerId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        // Primera sync -> 1 aviso activo sin leer (ASIGNADO)
+        notifRepo.reconciliarTraslados(ownerId, rolUsuario = "CONDUCTOR")
+        assertEquals(1, notifRepo.obtenerAvisos(ownerId).count { !it.leido })
+
+        // El traslado avanza a FINALIZADO -> ASIGNADO y EN_CURSO quedan marcados como leídos (superados)
+        // y solo FINALIZADO queda sin leer.
+        estadoServidor = "FINALIZADO"
+        notifRepo.reconciliarTraslados(ownerId, rolUsuario = "CONDUCTOR")
+        val avisos = notifRepo.obtenerAvisos(ownerId)
+        val noLeidos = avisos.filter { !it.leido }
+        assertEquals(1, noLeidos.size)
+        assertEquals("FINALIZADO", noLeidos.first().estado)
+
+        // Acción propia del usuario sobre el traslado marca sus avisos como leídos
+        notifRepo.registrarAccionPropiaTraslado(ownerId, trasladoDemo(501L, "FINALIZADO").copy(conductorId = ownerId))
+        assertEquals(0, notifRepo.obtenerAvisos(ownerId).count { !it.leido })
+    }
+
+    @Test
+    fun reconciliarDetalleDetectaPagoOmitidoEnListaYPurgaEn403YFiltraRolConductor() = runBlocking {
+        val conductorId = 74L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        var devolver403EnDetalle = false
+        var reasignadoAOtroConductor = false
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> {
+                val traslado = trasladoDemo(601L, "FINALIZADO").copy(
+                    conductorId = if (reasignadoAOtroConductor) 999L else conductorId
+                )
+                return Response.success(listOf(traslado))
+            }
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> {
+                if (devolver403EnDetalle) {
+                    return Response.error(403, """{"error":"Forbidden"}""".toResponseBody("application/json".toMediaType()))
+                }
+                // El detalle sí trae el estadoPago APROBADO que GET /api/traslados omitió
+                return Response.success(
+                    trasladoDemo(id, "FINALIZADO").copy(
+                        conductorId = conductorId,
+                        estadoPago = "APROBADO",
+                        numeroBoleta = "BOL-2026-601"
+                    )
+                )
+            }
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(emptyList())
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { conductorId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        // 1) Lista establece línea base sin pago
+        notifRepo.reconciliarTraslados(conductorId, rolUsuario = "CONDUCTOR")
+        assertTrue(notifRepo.obtenerAvisos(conductorId).isEmpty())
+
+        // 2) Hidratación de detalle descubre PAGO_APROBADO -> genera aviso sin omitirlo
+        val det = notifRepo.reconciliarDetalleTraslado(
+            ownerUserId = conductorId,
+            trasladoId = 601L,
+            rolUsuario = "CONDUCTOR",
+            incluirHistorial = false,
+            marcarComoLeido = false
+        )
+        assertEquals(1, det.avisosNuevos.size)
+        assertEquals(FcmPayloadParser.ESTADO_PAGO_APROBADO, det.avisosNuevos.first().estado)
+        assertEquals(1, notifRepo.obtenerAvisos(conductorId).size)
+
+        // 3) Si el traslado se reasigna a otro conductor, la reconciliación purga el aviso obsoleto
+        reasignadoAOtroConductor = true
+        notifRepo.reconciliarTraslados(conductorId, rolUsuario = "CONDUCTOR")
+        assertTrue(notifRepo.obtenerAvisos(conductorId).isEmpty())
+
+        // 4) Si un traslado devuelve 403 en detalle, se purga cualquier aviso residual
+        notifRepo.registrarAvisoFcm(
+            conductorId,
+            FcmPayloadParser.parse("Traslado #601", "Aviso residual", mapOf("trasladoId" to "601", "estado" to "FINALIZADO"), "m601")
+        )
+        assertEquals(1, notifRepo.obtenerAvisos(conductorId).size)
+        devolver403EnDetalle = true
+        notifRepo.reconciliarDetalleTraslado(conductorId, 601L, rolUsuario = "CONDUCTOR")
+        assertTrue(notifRepo.obtenerAvisos(conductorId).isEmpty())
+    }
+
     // --- Helpers y Fakes en memoria ---
 
     private fun sesionActivaDemo(idUsuario: Long) = UserSession(
@@ -748,6 +955,17 @@ class FcmRecoverableNotificationsTest {
             }
         }
 
+        override suspend fun marcarEstadosComoLeidos(ownerUserId: Long, trasladoId: Long, estados: List<String>) {
+            val objetivos = estados.toSet()
+            state.value = state.value.map {
+                if (it.ownerUserId == ownerUserId && it.trasladoId == trasladoId && it.estado in objetivos) {
+                    it.copy(leido = true)
+                } else {
+                    it
+                }
+            }
+        }
+
         override suspend fun marcarTodosComoLeidos(ownerUserId: Long) {
             state.value = state.value.map {
                 if (it.ownerUserId == ownerUserId) it.copy(leido = true) else it
@@ -757,6 +975,17 @@ class FcmRecoverableNotificationsTest {
         override suspend fun eliminarAvisosDeTraslado(ownerUserId: Long, trasladoId: Long) {
             state.value = state.value.filterNot {
                 it.ownerUserId == ownerUserId && it.trasladoId == trasladoId
+            }
+        }
+
+        override suspend fun eliminarAvisosDeTrasladoPorEstados(
+            ownerUserId: Long,
+            trasladoId: Long,
+            estados: List<String>
+        ) {
+            val objetivos = estados.toSet()
+            state.value = state.value.filterNot {
+                it.ownerUserId == ownerUserId && it.trasladoId == trasladoId && it.estado in objetivos
             }
         }
 

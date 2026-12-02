@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,10 +70,11 @@ fun ConductorScreen(
     var consultaBusqueda by rememberSaveable { mutableStateOf("") }
     val snackbarHostState = remember { SnackbarHostState() }
     val filtrosDisponibles = remember { TrasladoUiRules.filtrosParaRol("CONDUCTOR") }
+    val sesionActual by authViewModel.sessionState.collectAsState()
 
     SolicitarPermisoNotificacionesSiCorresponde()
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(sesionActual?.idUsuario) {
         viajeViewModel.cargarDatos()
         viajeViewModel.cargarComunas()
     }
@@ -544,7 +546,7 @@ internal fun TarjetaViajeConductor(
                 val lat = if (irAlRecojo) latOrigen else latDestino
                 val lng = if (irAlRecojo) lngOrigen else lngDestino
                 val dir = if (irAlRecojo) origen else destino
-                val labelNav = if (irAlRecojo) "Navegar al Recojo" else "Navegar al Destino"
+                val labelNav = if (irAlRecojo) "Navegar a punto de recogida" else "Navegar al Destino"
 
                 Button(
                     onClick = {

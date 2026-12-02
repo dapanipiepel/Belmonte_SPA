@@ -13,6 +13,7 @@ import com.example.proyectobelmonte1.data.PagoWebpayRepository
 import com.example.proyectobelmonte1.data.Resultado
 import com.example.proyectobelmonte1.data.VehiculoRepository
 import com.example.proyectobelmonte1.data.ViajeRepository
+import com.example.proyectobelmonte1.data.fcm.FcmNotificationEventBus
 import com.example.proyectobelmonte1.data.fcm.ParsedFcmNotification
 import com.example.proyectobelmonte1.data.remote.dto.ComunaDto
 import com.example.proyectobelmonte1.data.remote.dto.ConductorDto
@@ -189,6 +190,8 @@ class ViajeViewModel(
     private var avisosObserverJob: Job? = null
     private var avisosNoLeidosJob: Job? = null
     private var avisosObservadosOwnerId: Long = 0L
+    private var reconciliacionesActivas: Int = 0
+    private var trasladoPrioritarioPendienteId: Long? = null
     private var cargarDatosJob: Job? = null
     private var reconciliacionJob: Job? = null
     private var cargarDetalleJob: Job? = null
@@ -247,16 +250,26 @@ class ViajeViewModel(
                     }
                 } else {
                     val cambioUsuario = ownerUserIdActivo != 0L && ownerUserIdActivo != session.idUsuario
-                    asegurarAislamientoUsuario(session.idUsuario, session.rol)
                     if (cambioUsuario) {
                         cargarDatosJob?.cancel()
                         reconciliacionJob?.cancel()
                         cargarDetalleJob?.cancel()
                         hidratacionDetalleJob?.cancel()
                     }
+                    asegurarAislamientoUsuario(session.idUsuario, session.rol)
                 }
             }
         }
+    }
+
+    private fun iniciarTrackingReconciliacion() {
+        reconciliacionesActivas += 1
+        reconciliandoAvisos = true
+    }
+
+    private fun finalizarTrackingReconciliacion() {
+        reconciliacionesActivas = (reconciliacionesActivas - 1).coerceAtLeast(0)
+        reconciliandoAvisos = reconciliacionesActivas > 0
     }
 
     private fun publicarMensaje(texto: String) {
@@ -291,7 +304,11 @@ class ViajeViewModel(
     private fun observarBandejaAvisos(ownerId: Long) {
         val repoNotif = notificacionesRepository ?: return
         if (ownerId <= 0L) return
-        if (avisosObservadosOwnerId == ownerId && avisosObserverJob?.isActive == true) return
+        if (
+            avisosObservadosOwnerId == ownerId &&
+            avisosObserverJob?.isActive == true &&
+            avisosNoLeidosJob?.isActive == true
+        ) return
 
         avisosObserverJob?.cancel()
         avisosNoLeidosJob?.cancel()
@@ -316,6 +333,15 @@ class ViajeViewModel(
     private fun asegurarAislamientoUsuario(ownerId: Long, rol: String) {
         rolUsuarioActual = TrasladoUiRules.normalizarRol(rol)
         if (ownerUserIdActivo != 0L && ownerId > 0L && ownerUserIdActivo != ownerId) {
+            avisosObserverJob?.cancel()
+            avisosNoLeidosJob?.cancel()
+            avisosObserverJob = null
+            avisosNoLeidosJob = null
+            avisosObservadosOwnerId = 0L
+            reconciliacionesActivas = 0
+            reconciliandoAvisos = false
+            trasladoPrioritarioPendienteId = null
+            cargando = false
             traslados = emptyList()
             trasladoDetalle = null
             viajesLocales = emptyList()
@@ -334,6 +360,8 @@ class ViajeViewModel(
             enviandoEvaluacion = false
             errorEvaluacion = null
             reputacionConductores = emptyMap()
+            pagosConfirmadosEnSesion = emptyMap()
+            evaluacionesEnSesion = emptyMap()
             rutasCalculadasEnSesion = emptyMap()
             calculandoRutaTrasladoIds = emptySet()
         }
@@ -594,7 +622,10 @@ class ViajeViewModel(
         usandoCacheOffline = false
         avisosNotificacion = emptyList()
         avisosNoLeidos = 0
+        reconciliacionesActivas = 0
         reconciliandoAvisos = false
+        trasladoPrioritarioPendienteId = null
+        FcmNotificationEventBus.consumirNavegacionPendiente()
         pagoWebpayPendiente = null
         procesandoPagoWebpay = false
         errorPagoWebpay = null
@@ -659,6 +690,9 @@ class ViajeViewModel(
         trasladoPrioritarioId: Long? = null,
         mostrarMensajeSiError: Boolean = false
     ) {
+        val prioridadEfectiva = trasladoPrioritarioId
+            ?: if (reconciliacionJob?.isActive == true) trasladoPrioritarioPendienteId else null
+        trasladoPrioritarioPendienteId = prioridadEfectiva
         reconciliacionJob?.cancel()
         reconciliacionJob = viewModelScope.launch {
             limpiezaPendienteJob?.join()
@@ -667,13 +701,14 @@ class ViajeViewModel(
             val ownerId = session.idUsuario
             hidratarResumenesConfirmados()
             asegurarAislamientoUsuario(ownerId, session.rol)
-            reconciliandoAvisos = true
+            iniciarTrackingReconciliacion()
             try {
                 val repoNotif = notificacionesRepository
                 if (repoNotif != null) {
                     val rec = repoNotif.reconciliarTraslados(
                         ownerUserId = ownerId,
-                        trasladoPrioritarioId = trasladoPrioritarioId
+                        trasladoPrioritarioId = prioridadEfectiva,
+                        rolUsuario = session.rol
                     )
                     if (!esMismaSesionActiva(ownerId)) return@launch
                     when (val res = rec.resultadoLista) {
@@ -686,10 +721,10 @@ class ViajeViewModel(
                                 ?: trasladoDetalle?.let { actual ->
                                     listaEnriquecida.find { it.id == actual.id }
                                 }
-                            if (detalleRef != null && (trasladoDetalle?.id == detalleRef.id || trasladoPrioritarioId == detalleRef.id)) {
+                            if (detalleRef != null && (trasladoDetalle?.id == detalleRef.id || prioridadEfectiva == detalleRef.id)) {
                                 trasladoDetalle = detalleRef
                             }
-                            if (trasladoPrioritarioId != null && historialTrasladoId == trasladoPrioritarioId && rec.historialPrioritario.isNotEmpty()) {
+                            if (prioridadEfectiva != null && historialTrasladoId == prioridadEfectiva && rec.historialPrioritario.isNotEmpty()) {
                                 historial = rec.historialPrioritario
                             }
                             hidratarDetallesTrasladosFinalizadosSinPago(ownerId, listaEnriquecida)
@@ -717,7 +752,10 @@ class ViajeViewModel(
                     )
                 }
             } finally {
-                reconciliandoAvisos = false
+                if (trasladoPrioritarioPendienteId == prioridadEfectiva) {
+                    trasladoPrioritarioPendienteId = null
+                }
+                finalizarTrackingReconciliacion()
             }
         }
     }
@@ -729,7 +767,11 @@ class ViajeViewModel(
             val session = sessionManager.esperarInicializacion()
             if (session == null || !session.esActiva) return@launch
             asegurarAislamientoUsuario(session.idUsuario, session.rol)
-            repoNotif.registrarAvisoFcmVerificado(session.idUsuario, parsed)
+            repoNotif.registrarAvisoFcmVerificado(
+                ownerUserId = session.idUsuario,
+                parsed = parsed,
+                rolUsuario = session.rol
+            )
         }
     }
 
@@ -767,9 +809,21 @@ class ViajeViewModel(
 
         hidratacionDetalleJob?.cancel()
         hidratacionDetalleJob = viewModelScope.launch {
+            val repoNotif = notificacionesRepository
             for (candidato in pendientesHidratar) {
                 if (!esMismaSesionActiva(ownerId)) return@launch
-                when (val detRes = viajeRepository.obtenerTrasladoPorId(candidato.id, ownerId)) {
+                val detRes = if (repoNotif != null) {
+                    repoNotif.reconciliarDetalleTraslado(
+                        ownerUserId = ownerId,
+                        trasladoId = candidato.id,
+                        rolUsuario = rolUsuarioActual,
+                        incluirHistorial = false,
+                        marcarComoLeido = false
+                    ).resultadoDetalle
+                } else {
+                    viajeRepository.obtenerTrasladoPorId(candidato.id, ownerId)
+                }
+                when (detRes) {
                     is Resultado.Exito -> {
                         if (!esMismaSesionActiva(ownerId)) return@launch
                         val enriquecido = enriquecerTraslado(detRes.datos)
@@ -799,7 +853,15 @@ class ViajeViewModel(
 
         val repoNotif = notificacionesRepository
         val resultadoLista = if (repoNotif != null) {
-            repoNotif.reconciliarTraslados(ownerId).resultadoLista
+            iniciarTrackingReconciliacion()
+            try {
+                repoNotif.reconciliarTraslados(
+                    ownerUserId = ownerId,
+                    rolUsuario = rolUsuarioActual
+                ).resultadoLista
+            } finally {
+                finalizarTrackingReconciliacion()
+            }
         } else {
             viajeRepository.obtenerTrasladosRemotos(ownerId)
         }
@@ -1159,7 +1221,6 @@ class ViajeViewModel(
             if (session != null) {
                 hidratarResumenesConfirmados()
                 asegurarAislamientoUsuario(ownerId, session.rol)
-                notificacionesRepository?.marcarTrasladoComoLeido(ownerId, trasladoId)
             }
 
             if (trasladoDetalle?.id != trasladoId) {
@@ -1171,90 +1232,104 @@ class ViajeViewModel(
             }
 
             cargando = true
-            if (ownerId > 0L && viajesLocales.none { it.id == trasladoId }) {
-                viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
-            }
-            if (comunas.isEmpty()) {
-                cargarComunas()
-            }
-            if (vehiculos.isEmpty()) {
-                cargarVehiculosInterno(soloActivos = !esAdmin)
-            }
-            if (esAdmin && conductoresActivos.isEmpty()) {
-                cargarConductoresActivosInterno()
-            }
+            try {
+                if (ownerId > 0L && viajesLocales.none { it.id == trasladoId }) {
+                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                }
+                if (comunas.isEmpty()) {
+                    cargarComunas()
+                }
+                if (vehiculos.isEmpty()) {
+                    cargarVehiculosInterno(soloActivos = !esAdmin)
+                }
+                if (esAdmin && conductoresActivos.isEmpty()) {
+                    cargarConductoresActivosInterno()
+                }
 
-            when (val res = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)) {
-                is Resultado.Exito -> {
-                    if (!esMismaSesionActiva(ownerId)) {
-                        cargando = false
-                        return@launch
-                    }
-                    val enriquecido = enriquecerTraslado(res.datos)
-                    viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerId)
-                    trasladoDetalle = enriquecido
-                    traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
-                    if (ownerId > 0L) {
-                        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
-                    }
-                    usandoCacheOffline = false
+                val repoNotif = notificacionesRepository
+                val recDetalle = if (repoNotif != null && ownerId > 0L) {
+                    repoNotif.reconciliarDetalleTraslado(
+                        ownerUserId = ownerId,
+                        trasladoId = trasladoId,
+                        rolUsuario = session?.rol,
+                        incluirHistorial = true,
+                        marcarComoLeido = true
+                    )
+                } else {
+                    null
                 }
-                is Resultado.ErrorRed -> {
-                    if (!esMismaSesionActiva(ownerId)) {
-                        cargando = false
-                        return@launch
-                    }
-                    publicarMensaje(res.mensaje)
-                    if (ownerId > 0L) {
-                        viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
-                    }
-                    usandoCacheOffline = viajesLocales.any { it.id == trasladoId } || trasladoDetalle?.id == trasladoId
-                }
-                is Resultado.ErrorNegocio -> {
-                    if (!esMismaSesionActiva(ownerId)) {
-                        cargando = false
-                        return@launch
-                    }
-                    if (res.codigo == 404 && ownerId > 0L) {
-                        eliminarTrasladoDeEstado(trasladoId, ownerId)
-                    }
-                    if (!res.sesionExpirada) {
-                        publicarMensaje(
-                            TrasladoUiRules.formatearMensajeErrorNegocio(res.codigo, res.mensaje)
-                        )
-                    }
-                }
-                is Resultado.OperacionPendiente -> {
-                    if (esMismaSesionActiva(ownerId)) publicarMensaje(res.mensaje)
-                }
-                is Resultado.ResultadoIncierto -> {
-                    if (esMismaSesionActiva(ownerId)) publicarMensaje(res.mensaje)
-                }
-            }
 
-            if (esMismaSesionActiva(ownerId)) {
-                when (val hist = viajeRepository.obtenerHistorial(trasladoId)) {
+                val resDetalle = recDetalle?.resultadoDetalle
+                    ?: viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)
+
+                when (resDetalle) {
                     is Resultado.Exito -> {
-                        if (esMismaSesionActiva(ownerId)) {
-                            historial = hist.datos
-                            historialTrasladoId = trasladoId
+                        if (!esMismaSesionActiva(ownerId)) return@launch
+                        val enriquecido = enriquecerTraslado(resDetalle.datos)
+                        viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerId)
+                        trasladoDetalle = enriquecido
+                        traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
+                        if (ownerId > 0L) {
+                            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
                         }
+                        usandoCacheOffline = false
                     }
                     is Resultado.ErrorRed -> {
-                        if (trasladoDetalle != null) publicarMensaje(hist.mensaje)
+                        if (!esMismaSesionActiva(ownerId)) return@launch
+                        if (ownerId > 0L) {
+                            notificacionesRepository?.marcarTrasladoComoLeido(ownerId, trasladoId)
+                            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                        }
+                        publicarMensaje(resDetalle.mensaje)
+                        usandoCacheOffline = viajesLocales.any { it.id == trasladoId } || trasladoDetalle?.id == trasladoId
                     }
                     is Resultado.ErrorNegocio -> {
-                        if (!hist.sesionExpirada && hist.codigo != 404) {
+                        if (!esMismaSesionActiva(ownerId)) return@launch
+                        if ((resDetalle.codigo == 404 || resDetalle.codigo == 403) && ownerId > 0L) {
+                            eliminarTrasladoDeEstado(trasladoId, ownerId)
+                        }
+                        if (!resDetalle.sesionExpirada) {
                             publicarMensaje(
-                                TrasladoUiRules.formatearMensajeErrorNegocio(hist.codigo, hist.mensaje)
+                                TrasladoUiRules.formatearMensajeErrorNegocio(resDetalle.codigo, resDetalle.mensaje)
                             )
                         }
                     }
-                    is Resultado.OperacionPendiente -> publicarMensaje(hist.mensaje)
-                    is Resultado.ResultadoIncierto -> publicarMensaje(hist.mensaje)
+                    is Resultado.OperacionPendiente -> {
+                        if (esMismaSesionActiva(ownerId)) publicarMensaje(resDetalle.mensaje)
+                    }
+                    is Resultado.ResultadoIncierto -> {
+                        if (esMismaSesionActiva(ownerId)) publicarMensaje(resDetalle.mensaje)
+                    }
                 }
+
+                if (esMismaSesionActiva(ownerId)) {
+                    val hist = recDetalle?.resultadoHistorial
+                        ?: if (resDetalle is Resultado.Exito) viajeRepository.obtenerHistorial(trasladoId) else null
+                    when (hist) {
+                        is Resultado.Exito -> {
+                            if (esMismaSesionActiva(ownerId)) {
+                                historial = hist.datos
+                                historialTrasladoId = trasladoId
+                            }
+                        }
+                        is Resultado.ErrorRed -> {
+                            if (trasladoDetalle != null) publicarMensaje(hist.mensaje)
+                        }
+                        is Resultado.ErrorNegocio -> {
+                            if (!hist.sesionExpirada && hist.codigo != 404) {
+                                publicarMensaje(
+                                    TrasladoUiRules.formatearMensajeErrorNegocio(hist.codigo, hist.mensaje)
+                                )
+                            }
+                        }
+                        is Resultado.OperacionPendiente -> publicarMensaje(hist.mensaje)
+                        is Resultado.ResultadoIncierto -> publicarMensaje(hist.mensaje)
+                        null -> Unit
+                    }
+                }
+            } finally {
+                cargando = false
             }
-            cargando = false
         }
     }
 
@@ -1604,6 +1679,11 @@ class ViajeViewModel(
                         )
                         if (ownerId > 0L) {
                             viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
+                            notificacionesRepository?.registrarAccionPropiaTraslado(
+                                ownerUserId = ownerId,
+                                traslado = enriquecerTraslado(res.datos),
+                                marcarAvisosComoLeidos = false
+                            )
                         }
                         aplicarTrasladoActualizado(res.datos, ownerId)
                         publicarMensaje("Traslado creado exitosamente (#${res.datos.id})")
@@ -1667,6 +1747,13 @@ class ViajeViewModel(
                             if (ownerId > 0L) {
                                 viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
                             }
+                        }
+                        if (ownerId > 0L) {
+                            notificacionesRepository?.registrarAccionPropiaTraslado(
+                                ownerUserId = ownerId,
+                                traslado = enriquecerTraslado(res.datos),
+                                marcarAvisosComoLeidos = true
+                            )
                         }
                         aplicarTrasladoActualizado(res.datos, ownerId)
                         publicarMensaje("Traslado asignado correctamente")
@@ -1765,6 +1852,11 @@ class ViajeViewModel(
                         )
                         if (ownerId > 0L) {
                             viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacion, ownerId)
+                            notificacionesRepository?.registrarAccionPropiaTraslado(
+                                ownerUserId = ownerId,
+                                traslado = enriquecerTraslado(res.datos),
+                                marcarAvisosComoLeidos = true
+                            )
                         }
                         aplicarTrasladoActualizado(res.datos, ownerId)
                         publicarMensaje("Ruta editada y tarifa actualizada correctamente")
@@ -1832,6 +1924,13 @@ class ViajeViewModel(
                                 viajeRepository.actualizarEstimacionRutaLocal(res.datos.id, estimacionCierre, ownerId)
                             }
                         }
+                        if (ownerId > 0L) {
+                            notificacionesRepository?.registrarAccionPropiaTraslado(
+                                ownerUserId = ownerId,
+                                traslado = enriquecerTraslado(res.datos),
+                                marcarAvisosComoLeidos = true
+                            )
+                        }
                         aplicarTrasladoActualizado(res.datos, ownerId)
                         publicarMensaje("Estado actualizado a ${TrasladoUiRules.etiquetaEstado(res.datos.estadoSeguro)}")
                         if (ownerId > 0L) {
@@ -1876,6 +1975,13 @@ class ViajeViewModel(
             cargando = true
             when (val res = viajeRepository.cancelarTraslado(trasladoId, motivo)) {
                 is Resultado.Exito -> {
+                    if (ownerId > 0L) {
+                        notificacionesRepository?.registrarAccionPropiaTraslado(
+                            ownerUserId = ownerId,
+                            traslado = enriquecerTraslado(res.datos),
+                            marcarAvisosComoLeidos = true
+                        )
+                    }
                     aplicarTrasladoActualizado(res.datos, ownerId)
                     publicarMensaje("Traslado cancelado")
                     if (ownerId > 0L) {

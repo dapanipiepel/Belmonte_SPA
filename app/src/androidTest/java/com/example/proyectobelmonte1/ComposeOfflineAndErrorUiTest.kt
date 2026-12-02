@@ -57,7 +57,7 @@ class ComposeOfflineAndErrorUiTest {
             .assertIsDisplayed()
         composeRule.onNodeWithText("Iniciar Viaje").assertDoesNotExist()
         composeRule.onNodeWithText("Cancelar Viaje").assertDoesNotExist()
-        composeRule.onNodeWithText("Navegar al Recojo").assertIsDisplayed()
+        composeRule.onNodeWithText("Navegar a punto de recogida").assertIsDisplayed()
         composeRule.onNodeWithText("Timeline y Detalle").assertIsDisplayed()
     }
 

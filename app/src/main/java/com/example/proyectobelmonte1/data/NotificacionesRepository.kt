@@ -25,6 +25,13 @@ data class ResultadoReconciliacionTraslados(
     val historialPrioritario: List<HistorialTrasladoDto> = emptyList()
 )
 
+data class ResultadoReconciliacionDetalle(
+    val resultadoDetalle: Resultado<TrasladoResponse>,
+    val historial: List<HistorialTrasladoDto> = emptyList(),
+    val resultadoHistorial: Resultado<List<HistorialTrasladoDto>>? = null,
+    val avisosNuevos: List<AvisoNotificacion> = emptyList()
+)
+
 interface ReconciliacionBaselineStore {
     suspend fun tieneLineaBaseTraslados(ownerUserId: Long): Boolean
     suspend fun marcarLineaBaseTraslados(ownerUserId: Long)
@@ -58,10 +65,11 @@ class InMemoryBaselineStore : ReconciliacionBaselineStore {
  * El backend envía multicast FCM con `notification (title, body)` y `data (trasladoId, estado)`
  * y no expone endpoint REST de bandeja de notificaciones. Por ello este repositorio:
  * 1) Persiste localmente en Room cada aviso FCM recibido (aislado por `ownerUserId` y deduplicado).
- * 2) Al abrir la app, volver a primer plano, cambiar perfil/pestaña o recuperar red, consulta las
- *    fuentes autoritativas (`GET /api/traslados`, `GET /api/traslados/{id}`,
- *    `GET /api/traslados/{id}/historial`), detecta cambios de estado y de cobro, purga avisos de
- *    traslados fuera de alcance del usuario activo y mantiene una línea base persistente por perfil.
+ * 2) Al abrir la app, volver a primer plano, cambiar perfil/pestaña, volver de detalle o recuperar
+ *    red, consulta las fuentes autoritativas (`GET /api/traslados`, `GET /api/traslados/{id}`,
+ *    `GET /api/traslados/{id}/historial`), detecta cambios de estado y de cobro, purga avisos
+ *    fuera de alcance del usuario/rol activo, marca como leídos los avisos de estados superados
+ *    y mantiene una línea base persistente por perfil.
  */
 class NotificacionesRepository(
     private val avisoDao: AvisoNotificacionDao,
@@ -69,6 +77,11 @@ class NotificacionesRepository(
     private val baselineStore: ReconciliacionBaselineStore = InMemoryBaselineStore(),
     private val enriquecedorTraslado: suspend (TrasladoResponse) -> TrasladoResponse = { it }
 ) {
+
+    companion object {
+        private val ESTADOS_ACTIVOS_INICIALES = setOf("ASIGNADO", "EN_CURSO")
+        private val TODOS_ESTADOS_OPERATIVOS = listOf("ASIGNADO", "EN_CURSO", "FINALIZADO", "CANCELADO")
+    }
 
     private val reconciliacionMutex = Mutex()
 
@@ -113,14 +126,16 @@ class NotificacionesRepository(
 
     /**
      * Registra un aviso FCM verificando primero, cuando hay conexión y `trasladoId`, que el traslado
-     * realmente pertenezca al contexto del [ownerUserId] activo. Evita que notificaciones retrasadas
-     * de otro perfil en el mismo dispositivo contaminen la bandeja actual.
+     * realmente pertenezca al contexto del [ownerUserId] y [rolUsuario] activos. Evita que
+     * notificaciones retrasadas de otro perfil en el mismo dispositivo contaminen la bandeja actual.
      *
-     * Devuelve `true` si el aviso quedó autorizado/registrado o `false` si fue descartado por 403/404.
+     * Devuelve `true` si el aviso quedó autorizado/registrado o `false` si fue descartado por 403/404
+     * o fuera de alcance del rol activo.
      */
     suspend fun registrarAvisoFcmVerificado(
         ownerUserId: Long,
         parsed: ParsedFcmNotification,
+        rolUsuario: String? = null,
         ahoraMillis: Long = System.currentTimeMillis()
     ): Boolean {
         if (ownerUserId <= 0L) return false
@@ -131,10 +146,17 @@ class NotificacionesRepository(
         }
 
         return reconciliacionMutex.withLock {
+            val localPrevio = viajeRepository.obtenerViajeLocalPorId(trasladoId, ownerUserId)
+            val snapshotPrevio = baselineStore.obtenerSnapshotEstados(ownerUserId)
+            val (snapEstado, snapPago) = decodificarSnapshotEstado(snapshotPrevio[trasladoId])
+            val estadoPrevio = localPrevio?.estado?.name ?: snapEstado
+            val estadoPagoPrevio = localPrevio?.estadoPago?.trim()?.uppercase()?.ifBlank { null } ?: snapPago
+
             when (val resDet = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerUserId)) {
                 is Resultado.ErrorNegocio -> {
                     if (resDet.codigo == 403 || resDet.codigo == 404) {
                         avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
+                        eliminarEntradaSnapshot(ownerUserId, trasladoId)
                         false
                     } else {
                         registrarAvisoFcm(ownerUserId, parsed)
@@ -142,11 +164,14 @@ class NotificacionesRepository(
                     }
                 }
                 is Resultado.Exito -> {
-                    registrarAvisoFcm(ownerUserId, parsed)
                     val enriquecido = enriquecedorTraslado(resDet.datos)
+                    if (!perteneceAlAlcanceDelRol(enriquecido, ownerUserId, rolUsuario)) {
+                        avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
+                        eliminarEntradaSnapshot(ownerUserId, trasladoId)
+                        return@withLock false
+                    }
+                    registrarAvisoFcm(ownerUserId, parsed)
                     viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerUserId)
-                    val snapshotPrevio = baselineStore.obtenerSnapshotEstados(ownerUserId)
-                    val (estadoPrevio, estadoPagoPrevio) = decodificarSnapshotEstado(snapshotPrevio[trasladoId])
                     val historial = when (val resHist = viajeRepository.obtenerHistorial(trasladoId)) {
                         is Resultado.Exito -> resHist.datos
                         else -> emptyList()
@@ -159,6 +184,7 @@ class NotificacionesRepository(
                         historial = historial,
                         ahoraMillis = ahoraMillis
                     )
+                    sincronizarVigenciaAvisosTraslado(ownerUserId, enriquecido)
                     actualizarEntradaSnapshot(ownerUserId, enriquecido)
                     true
                 }
@@ -172,18 +198,38 @@ class NotificacionesRepository(
     }
 
     /**
-     * Actualiza la instantánea persistida de [ownerUserId] tras una acción iniciada por el propio
-     * usuario (por ejemplo, confirmar un pago o cambiar el estado) para evitar avisos redundantes
-     * sobre su propia acción en la siguiente reconciliación.
+     * Registra una mutación ejecutada por el propio usuario activo (asignar, iniciar, finalizar,
+     * cancelar, editar o confirmar pago) para actualizar su línea base/snapshot sin emitir avisos
+     * redundantes sobre su propia acción y marcar como leídos los avisos previos de ese traslado.
+     */
+    suspend fun registrarAccionPropiaTraslado(
+        ownerUserId: Long,
+        traslado: TrasladoResponse,
+        marcarAvisosComoLeidos: Boolean = true
+    ) {
+        if (ownerUserId <= 0L || traslado.id <= 0L) return
+        reconciliacionMutex.withLock {
+            baselineStore.marcarLineaBaseTraslados(ownerUserId)
+            actualizarEntradaSnapshot(ownerUserId, traslado)
+            sincronizarVigenciaAvisosTraslado(ownerUserId, traslado)
+            if (marcarAvisosComoLeidos) {
+                avisoDao.marcarTrasladoComoLeido(ownerUserId, traslado.id)
+            }
+        }
+    }
+
+    /**
+     * Alias compatible hacia atrás para actualizar el estado conocido tras una acción propia.
      */
     suspend fun registrarEstadoConocidoTraslado(
         ownerUserId: Long,
         traslado: TrasladoResponse
     ) {
-        if (ownerUserId <= 0L || traslado.id <= 0L) return
-        reconciliacionMutex.withLock {
-            actualizarEntradaSnapshot(ownerUserId, traslado)
-        }
+        registrarAccionPropiaTraslado(
+            ownerUserId = ownerUserId,
+            traslado = traslado,
+            marcarAvisosComoLeidos = true
+        )
     }
 
     suspend fun marcarComoLeido(ownerUserId: Long, avisoId: Long) {
@@ -211,11 +257,13 @@ class NotificacionesRepository(
      * - `GET /api/traslados`
      * - `GET /api/traslados/{id}` y `GET /api/traslados/{id}/historial` para cada traslado que
      *   cambió de estado, apareció tras la línea base, o corresponde a [trasladoPrioritarioId].
-     * Además purga avisos de traslados que ya no pertenecen al alcance vigente del usuario.
+     * Además purga avisos de traslados fuera del alcance vigente del usuario/rol y marca como
+     * leídos los avisos de estados ya superados.
      */
     suspend fun reconciliarTraslados(
         ownerUserId: Long,
         trasladoPrioritarioId: Long? = null,
+        rolUsuario: String? = null,
         ahoraMillis: Long = System.currentTimeMillis()
     ): ResultadoReconciliacionTraslados {
         if (ownerUserId <= 0L) {
@@ -250,6 +298,7 @@ class NotificacionesRepository(
             val candidatosDetalle = linkedSetOf<Long>()
 
             for (traslado in listaEnriquecida) {
+                if (!perteneceAlAlcanceDelRol(traslado, ownerUserId, rolUsuario)) continue
                 val estadoActual = FcmPayloadParser.normalizarEstado(traslado.estadoSeguro)
                 val (snapEstado, _) = decodificarSnapshotEstado(snapshotPrevio[traslado.id])
                 val estadoPrevio = previosPorId[traslado.id]?.estado?.name ?: snapEstado
@@ -315,6 +364,10 @@ class NotificacionesRepository(
                 }
 
                 if (detalleRemoto == null) continue
+                if (!perteneceAlAlcanceDelRol(detalleRemoto, ownerUserId, rolUsuario)) {
+                    avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
+                    continue
+                }
 
                 val debeRegistrarAvisos = tieneLineaBase || esPrioritario
                 if (!debeRegistrarAvisos) continue
@@ -340,9 +393,27 @@ class NotificacionesRepository(
                 }
             }
 
-            // Detectar cambios de estado de pago en traslados que no cambiaron de estado operativo
-            if (tieneLineaBase) {
-                for (traslado in listaFinal) {
+            val listaEnAlcance = listaFinal.filter { perteneceAlAlcanceDelRol(it, ownerUserId, rolUsuario) }
+
+            // En la primera sincronización de un perfil sin línea base previa, registramos avisos
+            // únicamente para traslados actualmente ACTIVOS (ASIGNADO / EN_CURSO), evitando inundar
+            // con viajes históricos ya finalizados o cancelados.
+            if (!tieneLineaBase) {
+                for (traslado in listaEnAlcance) {
+                    if (traslado.id in candidatosDetalle) continue
+                    val estadoActual = FcmPayloadParser.normalizarEstado(traslado.estadoSeguro)
+                    if (estadoActual != null && estadoActual in ESTADOS_ACTIVOS_INICIALES) {
+                        insertarAvisoEstadoActualSiNoExiste(
+                            ownerUserId = ownerUserId,
+                            traslado = traslado,
+                            estadoActual = estadoActual,
+                            ahoraMillis = ahoraMillis
+                        )?.let { avisosInsertados.add(it) }
+                    }
+                }
+            } else {
+                // Detectar cambios de estado de pago en traslados que no cambiaron de estado operativo
+                for (traslado in listaEnAlcance) {
                     if (traslado.id in candidatosDetalle) continue
                     val (_, snapPago) = decodificarSnapshotEstado(snapshotPrevio[traslado.id])
                     val estadoPagoPrevio = previosPorId[traslado.id]?.estadoPago?.trim()?.uppercase()?.ifBlank { null }
@@ -358,8 +429,14 @@ class NotificacionesRepository(
                 }
             }
 
-            // Purgar avisos cuyo trasladoId ya no pertenece a la lista autoritativa del usuario activo
-            val idsVigentes = listaFinal.map { it.id }.distinct()
+            // Sincronizar vigencia de avisos existentes: marcar estados ya superados como leídos
+            // y purgar avisos contradictorios con el estado autoritativo actual.
+            for (traslado in listaEnAlcance) {
+                sincronizarVigenciaAvisosTraslado(ownerUserId, traslado)
+            }
+
+            // Purgar avisos cuyo trasladoId ya no pertenece a la lista autoritativa del usuario/rol activo
+            val idsVigentes = listaEnAlcance.map { it.id }.distinct()
             if (idsVigentes.isEmpty()) {
                 avisoDao.eliminarAvisosConTrasladoDeUsuario(ownerUserId)
             } else {
@@ -367,7 +444,7 @@ class NotificacionesRepository(
             }
 
             // Guardar snapshot compacto (no-PII) para preservar la línea base entre cambios de perfil/sesión
-            val nuevoSnapshot = listaFinal.associate { traslado ->
+            val nuevoSnapshot = listaEnAlcance.associate { traslado ->
                 traslado.id to codificarSnapshotEstado(
                     estado = FcmPayloadParser.normalizarEstado(traslado.estadoSeguro),
                     estadoPago = traslado.estadoPagoNormalizado
@@ -386,6 +463,109 @@ class NotificacionesRepository(
     }
 
     /**
+     * Reconcilia un traslado específico usando `GET /api/traslados/{id}` (y opcionalmente
+     * `GET /api/traslados/{id}/historial`), evitando que la lectura de detalle sobrescriba Room
+     * sin detectar cambios de estado o cobro para la bandeja de avisos.
+     */
+    suspend fun reconciliarDetalleTraslado(
+        ownerUserId: Long,
+        trasladoId: Long,
+        rolUsuario: String? = null,
+        incluirHistorial: Boolean = true,
+        marcarComoLeido: Boolean = false,
+        ahoraMillis: Long = System.currentTimeMillis()
+    ): ResultadoReconciliacionDetalle {
+        if (ownerUserId <= 0L || trasladoId <= 0L) {
+            return ResultadoReconciliacionDetalle(
+                resultadoDetalle = Resultado.ErrorNegocio(400, "Identificador inválido para reconciliar traslado.")
+            )
+        }
+
+        return reconciliacionMutex.withLock {
+            val localPrevio = viajeRepository.obtenerViajeLocalPorId(trasladoId, ownerUserId)
+            val snapshotPrevio = baselineStore.obtenerSnapshotEstados(ownerUserId)
+            val tieneLineaBase = localPrevio != null ||
+                snapshotPrevio.isNotEmpty() ||
+                baselineStore.tieneLineaBaseTraslados(ownerUserId)
+            val (snapEstado, snapPago) = decodificarSnapshotEstado(snapshotPrevio[trasladoId])
+            val estadoPrevio = localPrevio?.estado?.name ?: snapEstado
+            val estadoPagoPrevio = localPrevio?.estadoPago?.trim()?.uppercase()?.ifBlank { null } ?: snapPago
+
+            when (val resDet = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerUserId)) {
+                is Resultado.Exito -> {
+                    val enriquecido = enriquecedorTraslado(resDet.datos)
+                    if (enriquecido != resDet.datos) {
+                        viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerUserId)
+                    }
+
+                    val resHist = if (incluirHistorial) {
+                        viajeRepository.obtenerHistorial(trasladoId)
+                    } else {
+                        null
+                    }
+                    val historial = when (resHist) {
+                        is Resultado.Exito -> resHist.datos
+                        else -> emptyList()
+                    }
+
+                    if (!perteneceAlAlcanceDelRol(enriquecido, ownerUserId, rolUsuario)) {
+                        avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
+                        eliminarEntradaSnapshot(ownerUserId, trasladoId)
+                        return@withLock ResultadoReconciliacionDetalle(
+                            resultadoDetalle = Resultado.Exito(enriquecido),
+                            historial = historial,
+                            resultadoHistorial = resHist
+                        )
+                    }
+
+                    val avisosNuevos = mutableListOf<AvisoNotificacion>()
+                    val estadoActual = FcmPayloadParser.normalizarEstado(enriquecido.estadoSeguro)
+                    if (tieneLineaBase) {
+                        avisosNuevos.addAll(
+                            insertarAvisosReconciliadosTraslado(
+                                ownerUserId = ownerUserId,
+                                traslado = enriquecido,
+                                estadoPrevio = estadoPrevio,
+                                estadoPagoPrevio = estadoPagoPrevio,
+                                historial = historial,
+                                ahoraMillis = ahoraMillis
+                            )
+                        )
+                    } else if (estadoActual != null && estadoActual in ESTADOS_ACTIVOS_INICIALES) {
+                        insertarAvisoEstadoActualSiNoExiste(
+                            ownerUserId = ownerUserId,
+                            traslado = enriquecido,
+                            estadoActual = estadoActual,
+                            ahoraMillis = ahoraMillis
+                        )?.let { avisosNuevos.add(it) }
+                    }
+
+                    sincronizarVigenciaAvisosTraslado(ownerUserId, enriquecido)
+                    actualizarEntradaSnapshot(ownerUserId, enriquecido)
+                    if (marcarComoLeido) {
+                        avisoDao.marcarTrasladoComoLeido(ownerUserId, trasladoId)
+                    }
+
+                    ResultadoReconciliacionDetalle(
+                        resultadoDetalle = Resultado.Exito(enriquecido),
+                        historial = historial,
+                        resultadoHistorial = resHist,
+                        avisosNuevos = avisosNuevos
+                    )
+                }
+                is Resultado.ErrorNegocio -> {
+                    if (resDet.codigo == 403 || resDet.codigo == 404) {
+                        avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
+                        eliminarEntradaSnapshot(ownerUserId, trasladoId)
+                    }
+                    ResultadoReconciliacionDetalle(resultadoDetalle = resDet)
+                }
+                else -> ResultadoReconciliacionDetalle(resultadoDetalle = resDet)
+            }
+        }
+    }
+
+    /**
      * Reconcilia rápidamente un traslado concreto (p. ej. al recibir un push FCM en segundo plano
      * o al abrir el detalle desde una notificación) usando `GET /api/traslados/{id}` y
      * `GET /api/traslados/{id}/historial`.
@@ -393,53 +573,116 @@ class NotificacionesRepository(
     suspend fun reconciliarTrasladoEspecifico(
         ownerUserId: Long,
         trasladoId: Long,
+        rolUsuario: String? = null,
         ahoraMillis: Long = System.currentTimeMillis()
     ): Pair<TrasladoResponse?, List<HistorialTrasladoDto>> {
-        if (ownerUserId <= 0L || trasladoId <= 0L) return null to emptyList()
+        val resultado = reconciliarDetalleTraslado(
+            ownerUserId = ownerUserId,
+            trasladoId = trasladoId,
+            rolUsuario = rolUsuario,
+            incluirHistorial = true,
+            marcarComoLeido = false,
+            ahoraMillis = ahoraMillis
+        )
+        val detalle = (resultado.resultadoDetalle as? Resultado.Exito)?.datos
+        return detalle to resultado.historial
+    }
 
-        return reconciliacionMutex.withLock {
-            val localPrevio = viajeRepository.obtenerViajeLocalPorId(trasladoId, ownerUserId)
-            val snapshotPrevio = baselineStore.obtenerSnapshotEstados(ownerUserId)
-            val (snapEstado, snapPago) = decodificarSnapshotEstado(snapshotPrevio[trasladoId])
-            val estadoPrevio = localPrevio?.estado?.name ?: snapEstado
-            val estadoPagoPrevio = localPrevio?.estadoPago?.trim()?.uppercase()?.ifBlank { null } ?: snapPago
-
-            val detalle = when (val resDet = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerUserId)) {
-                is Resultado.Exito -> {
-                    val enriquecido = enriquecedorTraslado(resDet.datos)
-                    if (enriquecido != resDet.datos) {
-                        viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerUserId)
-                    }
-                    enriquecido
-                }
-                is Resultado.ErrorNegocio -> {
-                    if (resDet.codigo == 403 || resDet.codigo == 404) {
-                        avisoDao.eliminarAvisosDeTraslado(ownerUserId, trasladoId)
-                    }
-                    null
-                }
-                else -> null
+    private fun perteneceAlAlcanceDelRol(
+        traslado: TrasladoResponse,
+        ownerUserId: Long,
+        rolUsuario: String?
+    ): Boolean {
+        val rol = rolUsuario?.trim()?.uppercase().orEmpty()
+        if (rol == "CONDUCTOR") {
+            val estado = FcmPayloadParser.normalizarEstado(traslado.estadoSeguro)
+            if (estado == "PENDIENTE") return false
+            val conductorAsignado = traslado.conductorId
+            if (conductorAsignado != null && ownerUserId > 0L && conductorAsignado != ownerUserId) {
+                return false
             }
-
-            if (detalle == null) return@withLock null to emptyList()
-
-            val historial = when (val resHist = viajeRepository.obtenerHistorial(trasladoId)) {
-                is Resultado.Exito -> resHist.datos
-                else -> emptyList()
-            }
-
-            insertarAvisosReconciliadosTraslado(
-                ownerUserId = ownerUserId,
-                traslado = detalle,
-                estadoPrevio = estadoPrevio,
-                estadoPagoPrevio = estadoPagoPrevio,
-                historial = historial,
-                ahoraMillis = ahoraMillis
-            )
-            actualizarEntradaSnapshot(ownerUserId, detalle)
-
-            detalle to historial
         }
+        return true
+    }
+
+    /**
+     * Garantiza que la bandeja de avisos del traslado no muestre estados obsoletos como "sin leer"
+     * ni conserve avisos contradictorios con el estado autoritativo actual del servidor.
+     */
+    private suspend fun sincronizarVigenciaAvisosTraslado(
+        ownerUserId: Long,
+        traslado: TrasladoResponse
+    ) {
+        val estadoActual = FcmPayloadParser.normalizarEstado(traslado.estadoSeguro)
+        val estadoPagoActual = traslado.estadoPagoNormalizado
+
+        when (estadoActual) {
+            "PENDIENTE" -> {
+                avisoDao.eliminarAvisosDeTrasladoPorEstados(
+                    ownerUserId = ownerUserId,
+                    trasladoId = traslado.id,
+                    estados = TODOS_ESTADOS_OPERATIVOS
+                )
+            }
+            "EN_CURSO" -> {
+                avisoDao.marcarEstadosComoLeidos(
+                    ownerUserId = ownerUserId,
+                    trasladoId = traslado.id,
+                    estados = listOf("ASIGNADO")
+                )
+            }
+            "FINALIZADO", "CANCELADO" -> {
+                avisoDao.marcarEstadosComoLeidos(
+                    ownerUserId = ownerUserId,
+                    trasladoId = traslado.id,
+                    estados = listOf("ASIGNADO", "EN_CURSO")
+                )
+            }
+        }
+
+        if (estadoPagoActual == "APROBADO") {
+            avisoDao.marcarEstadosComoLeidos(
+                ownerUserId = ownerUserId,
+                trasladoId = traslado.id,
+                estados = listOf(FcmPayloadParser.ESTADO_PAGO_RECHAZADO)
+            )
+        } else {
+            avisoDao.eliminarAvisosDeTrasladoPorEstados(
+                ownerUserId = ownerUserId,
+                trasladoId = traslado.id,
+                estados = listOf(FcmPayloadParser.ESTADO_PAGO_APROBADO)
+            )
+        }
+    }
+
+    private suspend fun insertarAvisoEstadoActualSiNoExiste(
+        ownerUserId: Long,
+        traslado: TrasladoResponse,
+        estadoActual: String,
+        ahoraMillis: Long
+    ): AvisoNotificacion? {
+        if (avisoDao.contarPorTrasladoYEstado(ownerUserId, traslado.id, estadoActual) > 0) {
+            return null
+        }
+        val aviso = AvisoNotificacion(
+            ownerUserId = ownerUserId,
+            dedupeKey = FcmPayloadParser.construirDedupeKeyReconciliacion(
+                trasladoId = traslado.id,
+                estado = estadoActual
+            ),
+            trasladoId = traslado.id,
+            estado = estadoActual,
+            titulo = FcmPayloadParser.tituloPorDefecto(traslado.id, estadoActual),
+            cuerpo = FcmPayloadParser.cuerpoPorDefecto(
+                trasladoId = traslado.id,
+                estado = estadoActual
+            ),
+            origen = AvisoNotificacion.ORIGEN_RECONCILIACION,
+            recibidoEnEpochMillis = ahoraMillis,
+            leido = false
+        )
+        val rowId = avisoDao.insertarAviso(aviso)
+        return if (rowId != -1L) aviso.copy(id = rowId) else null
     }
 
     private suspend fun insertarAvisosReconciliadosTraslado(
@@ -546,6 +789,17 @@ class NotificacionesRepository(
         baselineStore.guardarSnapshotEstados(ownerUserId, actual)
     }
 
+    private suspend fun eliminarEntradaSnapshot(
+        ownerUserId: Long,
+        trasladoId: Long
+    ) {
+        val actual = baselineStore.obtenerSnapshotEstados(ownerUserId)
+        if (!actual.containsKey(trasladoId)) return
+        val actualizado = actual.toMutableMap()
+        actualizado.remove(trasladoId)
+        baselineStore.guardarSnapshotEstados(ownerUserId, actualizado)
+    }
+
     internal fun construirAvisosReconciliados(
         ownerUserId: Long,
         traslado: TrasladoResponse,
@@ -566,13 +820,18 @@ class NotificacionesRepository(
             } else {
                 -1
             }
-            val posteriores = if (indicePrevio >= 0 && indicePrevio < ordenados.lastIndex) {
-                ordenados.subList(indicePrevio + 1, ordenados.size)
-            } else if (estadoPrevio == null) {
-                ordenados
-            } else {
-                // Si el estadoPrevio no estaba en el historial filtrado (p. ej. PENDIENTE), tomamos todos los notificables
-                ordenados
+            val posteriores = when {
+                estadoPrevio == null -> ordenados
+                indicePrevio >= 0 -> if (indicePrevio < ordenados.lastIndex) {
+                    ordenados.subList(indicePrevio + 1, ordenados.size)
+                } else {
+                    // Ya estábamos en el último estado del historial: no reemitir avisos pasados obsoletos.
+                    emptyList()
+                }
+                else -> {
+                    // Si el estadoPrevio no estaba en el historial filtrado (p. ej. PENDIENTE), tomamos los notificables.
+                    ordenados
+                }
             }
 
             posteriores.mapNotNull { item ->

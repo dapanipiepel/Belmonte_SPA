@@ -78,6 +78,22 @@ interface AvisoNotificacionDao {
         """
         UPDATE avisos_notificacion
         SET leido = 1
+        WHERE ownerUserId = :ownerUserId
+          AND trasladoId = :trasladoId
+          AND estado IN (:estados)
+          AND leido = 0
+        """
+    )
+    suspend fun marcarEstadosComoLeidos(
+        ownerUserId: Long,
+        trasladoId: Long,
+        estados: List<String>
+    )
+
+    @Query(
+        """
+        UPDATE avisos_notificacion
+        SET leido = 1
         WHERE ownerUserId = :ownerUserId AND leido = 0
         """
     )
@@ -90,6 +106,20 @@ interface AvisoNotificacionDao {
         """
     )
     suspend fun eliminarAvisosDeTraslado(ownerUserId: Long, trasladoId: Long)
+
+    @Query(
+        """
+        DELETE FROM avisos_notificacion
+        WHERE ownerUserId = :ownerUserId
+          AND trasladoId = :trasladoId
+          AND estado IN (:estados)
+        """
+    )
+    suspend fun eliminarAvisosDeTrasladoPorEstados(
+        ownerUserId: Long,
+        trasladoId: Long,
+        estados: List<String>
+    )
 
     @Query(
         """

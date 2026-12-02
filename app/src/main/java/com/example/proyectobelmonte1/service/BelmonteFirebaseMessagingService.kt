@@ -71,7 +71,8 @@ class BelmonteFirebaseMessagingService : FirebaseMessagingService() {
                     val repoNotif = container.notificacionesRepository
                     val autorizado = repoNotif?.registrarAvisoFcmVerificado(
                         ownerUserId = session.idUsuario,
-                        parsed = parsed
+                        parsed = parsed,
+                        rolUsuario = session.rol
                     ) ?: true
 
                     if (autorizado) {
