@@ -402,4 +402,99 @@ class WebpayYEvaluacionInstrumentedTest {
 
         assertEquals(montoSistema, montoEnviado)
     }
+
+    @Test
+    fun tarjetaEvaluacionTrasladoBloqueaCalificacionParaAdministrador() {
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                TarjetaEvaluacionTraslado(
+                    trasladoId = 51L,
+                    estadoTraslado = "FINALIZADO",
+                    rolUsuario = "ADMINISTRADOR",
+                    modoOffline = false,
+                    evaluado = false,
+                    calificacionActual = null,
+                    comentarioActual = null,
+                    fechaEvaluacion = null,
+                    conductorNombre = "Carlos Conductor",
+                    promedioConductor = 4.5,
+                    totalEvaluacionesConductor = 6,
+                    enviando = false,
+                    errorMensaje = null,
+                    onEnviarEvaluacion = { _, _ -> },
+                    onLimpiarError = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Solo el pasajero puede calificar este traslado. Aún no registra evaluación.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Enviar calificación").assertDoesNotExist()
+    }
+
+    @Test
+    fun tarjetaEvaluacionTrasladoYaEvaluadoReemplazaFormularioYNoPermiteRecalificar() {
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                TarjetaEvaluacionTraslado(
+                    trasladoId = 52L,
+                    estadoTraslado = "FINALIZADO",
+                    rolUsuario = "SOLICITANTE",
+                    modoOffline = false,
+                    evaluado = true,
+                    calificacionActual = 4,
+                    comentarioActual = "Muy buen trato",
+                    fechaEvaluacion = "2026-12-01T14:30:00Z",
+                    conductorNombre = "Carlos Conductor",
+                    promedioConductor = 4.6,
+                    totalEvaluacionesConductor = 7,
+                    enviando = false,
+                    errorMensaje = null,
+                    onEnviarEvaluacion = { _, _ -> },
+                    onLimpiarError = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Traslado evaluado · 4 / 5 estrellas").assertIsDisplayed()
+        composeRule.onNodeWithText("Ya registraste tu calificación. Solo se permite una calificación por traslado.")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Enviar calificación").assertDoesNotExist()
+    }
+
+    @Test
+    fun tarjetaPagoWebpaySolicitanteMuestraPagadoYNoPendienteDeCobro() {
+        composeRule.setContent {
+            ProyectoBelmonte1Theme {
+                TarjetaPagoWebpay(
+                    trasladoId = 53L,
+                    estadoTraslado = "FINALIZADO",
+                    esAdministrador = false,
+                    modoOffline = false,
+                    estadoPago = "APROBADO",
+                    numeroBoleta = "BOL-2026-000777",
+                    fechaPago = "2026-12-01T16:00:00-03:00",
+                    montoPago = BigDecimal("25000"),
+                    metodoPago = "WEBPAY",
+                    montoCalculado = BigDecimal("25000"),
+                    distanciaKm = 18.0,
+                    duracionEstimadaMinutos = 25,
+                    fuenteRuta = "RUTA_VIAL",
+                    calculandoRuta = false,
+                    pagoPendiente = null,
+                    procesando = false,
+                    errorMensaje = null,
+                    onIniciarPago = {},
+                    onAbrirWebpayNuevamente = {},
+                    onConfirmarPago = {},
+                    onDescartarPendiente = {},
+                    onLimpiarError = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Pagado · Boleta BOL-2026-000777", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Boleta: BOL-2026-000777").assertIsDisplayed()
+        composeRule.onNodeWithText("Pendiente de cobro", substring = true).assertDoesNotExist()
+    }
 }

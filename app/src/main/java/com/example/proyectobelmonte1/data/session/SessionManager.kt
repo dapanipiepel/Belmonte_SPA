@@ -12,10 +12,13 @@ import com.example.proyectobelmonte1.data.ReconciliacionBaselineStore
 import com.example.proyectobelmonte1.data.fcm.FcmTokenPersistence
 import com.example.proyectobelmonte1.data.fcm.FcmTokenState
 import com.example.proyectobelmonte1.data.remote.dto.AuthResponse
+import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
+import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.interceptor.TokenProvider
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
+import com.google.gson.reflect.TypeToken
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -112,11 +115,24 @@ class SessionManager internal constructor(
     @Volatile
     private var cachedBaselineUsers: Set<String> = emptySet()
 
+    @Volatile
+    private var cachedSnapshotsPorUsuario: Map<Long, Map<Long, String>> = emptyMap()
+
+    @Volatile
+    private var cachedPagosConfirmados: Map<Long, ConfirmarWebpayResponse> = emptyMap()
+
+    @Volatile
+    private var cachedEvaluacionesConfirmadas: Map<Long, EvaluacionTrasladoResponse> = emptyMap()
+
     companion object {
         private val KEY_ENCRYPTED_SESSION = stringPreferencesKey("encrypted_session_v1")
         private val KEY_FCM_TOKEN = stringPreferencesKey("fcm_token_v1")
         private val KEY_FCM_TOKEN_STATE = stringPreferencesKey("fcm_token_state_v2")
         private val KEY_BASELINE_TRASLADOS_USERS = stringSetPreferencesKey("traslados_baseline_users_v1")
+        private val KEY_SNAPSHOT_ESTADOS_TRASLADOS = stringPreferencesKey("traslados_estados_snapshot_v1")
+        private val KEY_PAGOS_CONFIRMADOS = stringPreferencesKey("pagos_confirmados_resumen_v1")
+        private val KEY_EVALUACIONES_CONFIRMADAS = stringPreferencesKey("evaluaciones_confirmadas_resumen_v1")
+        private const val MAX_RESUMENES_LOCALES = 200
         private val BEARER_PREFIX_REGEX = Regex("^bearer\\s+", RegexOption.IGNORE_CASE)
         const val MOTIVO_SESION_EXPIRADA_DEFAULT =
             "Tu sesión expiró o fue revocada. Inicia sesión nuevamente."
@@ -181,6 +197,9 @@ class SessionManager internal constructor(
 
     private suspend fun aplicarPreferencias(preferences: Preferences) {
         cachedBaselineUsers = preferences[KEY_BASELINE_TRASLADOS_USERS] ?: emptySet()
+        cachedSnapshotsPorUsuario = decodificarSnapshotsEstados(preferences[KEY_SNAPSHOT_ESTADOS_TRASLADOS])
+        cachedPagosConfirmados = decodificarPagosConfirmados(preferences[KEY_PAGOS_CONFIRMADOS])
+        cachedEvaluacionesConfirmadas = decodificarEvaluacionesConfirmadas(preferences[KEY_EVALUACIONES_CONFIRMADAS])
 
         val rawFcmState = preferences[KEY_FCM_TOKEN_STATE]
         val parsedFcmState = if (!rawFcmState.isNullOrBlank()) {
@@ -339,6 +358,156 @@ class SessionManager internal constructor(
             }
         } catch (_: Exception) {
             // Tolerancia ante errores de disco
+        }
+    }
+
+    override suspend fun obtenerSnapshotEstados(ownerUserId: Long): Map<Long, String> {
+        if (ownerUserId <= 0L) return emptyMap()
+        hydrated.await()
+        return cachedSnapshotsPorUsuario[ownerUserId].orEmpty()
+    }
+
+    override suspend fun guardarSnapshotEstados(ownerUserId: Long, snapshot: Map<Long, String>) {
+        if (ownerUserId <= 0L) return
+        hydrated.await()
+        val normalizado = snapshot
+            .filterKeys { it > 0L }
+            .entries
+            .take(MAX_RESUMENES_LOCALES)
+            .associate { it.key to it.value }
+        val actualizado = cachedSnapshotsPorUsuario.toMutableMap()
+        actualizado[ownerUserId] = normalizado
+        cachedSnapshotsPorUsuario = actualizado
+        try {
+            val serializable = actualizado.mapKeys { it.key.toString() }
+                .mapValues { (_, mapa) -> mapa.mapKeys { it.key.toString() } }
+            val encrypted = cipher.encrypt(gson.toJson(serializable))
+            appContext.dataStore.edit { preferences ->
+                preferences[KEY_SNAPSHOT_ESTADOS_TRASLADOS] = encrypted
+            }
+        } catch (_: Exception) {
+            // Tolerancia ante errores de cifrado/disco en segundo plano
+        }
+    }
+
+    fun obtenerPagosConfirmadosSnapshot(): Map<Long, ConfirmarWebpayResponse> =
+        cachedPagosConfirmados
+
+    suspend fun obtenerPagosConfirmados(): Map<Long, ConfirmarWebpayResponse> {
+        hydrated.await()
+        return cachedPagosConfirmados
+    }
+
+    suspend fun guardarPagoConfirmado(pago: ConfirmarWebpayResponse) {
+        if (pago.trasladoId <= 0L) return
+        hydrated.await()
+        val existente = cachedPagosConfirmados[pago.trasladoId]
+        // Nunca degradar un pago ya APROBADO con un estado distinto
+        if (existente?.estaAprobado == true && !pago.estaAprobado) return
+        val saneado = ConfirmarWebpayResponse(
+            pagoId = pago.pagoId ?: existente?.pagoId,
+            trasladoId = pago.trasladoId,
+            monto = pago.monto ?: existente?.monto,
+            metodoPago = pago.metodoPagoSeguro,
+            estadoPago = pago.estadoPagoNormalizado,
+            numeroBoleta = if (pago.estaAprobado) {
+                pago.numeroBoleta?.trim()?.ifBlank { null } ?: existente?.numeroBoleta
+            } else {
+                null
+            },
+            fechaPago = pago.fechaPago?.trim()?.ifBlank { null } ?: existente?.fechaPago
+        )
+        val mapa = LinkedHashMap(cachedPagosConfirmados)
+        mapa.remove(pago.trasladoId)
+        mapa[pago.trasladoId] = saneado
+        while (mapa.size > MAX_RESUMENES_LOCALES) {
+            val firstKey = mapa.keys.firstOrNull() ?: break
+            mapa.remove(firstKey)
+        }
+        cachedPagosConfirmados = mapa.toMap()
+        try {
+            val encrypted = cipher.encrypt(gson.toJson(cachedPagosConfirmados.values.toList()))
+            appContext.dataStore.edit { preferences ->
+                preferences[KEY_PAGOS_CONFIRMADOS] = encrypted
+            }
+        } catch (_: Exception) {
+            // Tolerancia ante errores de cifrado/disco
+        }
+    }
+
+    fun obtenerEvaluacionesConfirmadasSnapshot(): Map<Long, EvaluacionTrasladoResponse> =
+        cachedEvaluacionesConfirmadas
+
+    suspend fun obtenerEvaluacionesConfirmadas(): Map<Long, EvaluacionTrasladoResponse> {
+        hydrated.await()
+        return cachedEvaluacionesConfirmadas
+    }
+
+    suspend fun guardarEvaluacionConfirmada(evaluacion: EvaluacionTrasladoResponse) {
+        if (evaluacion.trasladoId <= 0L) return
+        hydrated.await()
+        val mapa = LinkedHashMap(cachedEvaluacionesConfirmadas)
+        mapa.remove(evaluacion.trasladoId)
+        mapa[evaluacion.trasladoId] = evaluacion
+        while (mapa.size > MAX_RESUMENES_LOCALES) {
+            val firstKey = mapa.keys.firstOrNull() ?: break
+            mapa.remove(firstKey)
+        }
+        cachedEvaluacionesConfirmadas = mapa.toMap()
+        try {
+            val encrypted = cipher.encrypt(gson.toJson(cachedEvaluacionesConfirmadas.values.toList()))
+            appContext.dataStore.edit { preferences ->
+                preferences[KEY_EVALUACIONES_CONFIRMADAS] = encrypted
+            }
+        } catch (_: Exception) {
+            // Tolerancia ante errores de cifrado/disco
+        }
+    }
+
+    private fun decodificarSnapshotsEstados(raw: String?): Map<Long, Map<Long, String>> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val plain = cipher.decrypt(raw) ?: return emptyMap()
+        return try {
+            val type = object : TypeToken<Map<String, Map<String, String>>>() {}.type
+            val parsed: Map<String, Map<String, String>>? = gson.fromJson(plain, type)
+            parsed?.entries?.mapNotNull { (ownerStr, entries) ->
+                val ownerId = ownerStr.toLongOrNull()?.takeIf { it > 0L } ?: return@mapNotNull null
+                val inner = entries.entries.mapNotNull { (tStr, estado) ->
+                    val tId = tStr.toLongOrNull()?.takeIf { it > 0L } ?: return@mapNotNull null
+                    tId to estado
+                }.toMap()
+                ownerId to inner
+            }?.toMap().orEmpty()
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun decodificarPagosConfirmados(raw: String?): Map<Long, ConfirmarWebpayResponse> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val plain = cipher.decrypt(raw) ?: return emptyMap()
+        return try {
+            val type = object : TypeToken<List<ConfirmarWebpayResponse>>() {}.type
+            val parsed: List<ConfirmarWebpayResponse>? = gson.fromJson(plain, type)
+            parsed.orEmpty()
+                .filter { it.trasladoId > 0L }
+                .associateBy { it.trasladoId }
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    private fun decodificarEvaluacionesConfirmadas(raw: String?): Map<Long, EvaluacionTrasladoResponse> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val plain = cipher.decrypt(raw) ?: return emptyMap()
+        return try {
+            val type = object : TypeToken<List<EvaluacionTrasladoResponse>>() {}.type
+            val parsed: List<EvaluacionTrasladoResponse>? = gson.fromJson(plain, type)
+            parsed.orEmpty()
+                .filter { it.trasladoId > 0L }
+                .associateBy { it.trasladoId }
+        } catch (_: Exception) {
+            emptyMap()
         }
     }
 

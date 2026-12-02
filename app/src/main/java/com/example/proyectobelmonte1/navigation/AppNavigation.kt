@@ -57,6 +57,16 @@ fun AppNavigation(
     val rutaActual = navBackStackEntry?.destination?.route
 
     var primerResumeConsumido by remember { mutableStateOf(false) }
+    var rutaAnterior by remember { mutableStateOf<String?>(null) }
+
+    fun trasladoPrioritarioActual(): Long? {
+        val entry = navController.currentBackStackEntry ?: return null
+        val route = entry.destination.route.orEmpty()
+        if (!route.startsWith(Routes.DETALLE_VIAJE) && !route.startsWith(Routes.CONDUCTOR_QR)) {
+            return null
+        }
+        return entry.arguments?.getLong("viajeId")?.takeIf { it > 0L }
+    }
 
     // Monitor de conectividad: al recuperar red, reintenta token FCM pendiente y reconcilia traslados.
     val connectivityMonitor = remember(application) {
@@ -71,7 +81,9 @@ fun AppNavigation(
         connectivityMonitor.conectividadRecuperada.collect {
             if (resolvedAuthViewModel.sessionState.value?.esActiva == true) {
                 resolvedAuthViewModel.sincronizarFcmToken(forzarConsultaFirebase = true)
-                resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano()
+                resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
+                    trasladoPrioritarioId = trasladoPrioritarioActual()
+                )
             }
         }
     }
@@ -82,7 +94,9 @@ fun AppNavigation(
             if (event == Lifecycle.Event.ON_RESUME) {
                 if (primerResumeConsumido && resolvedAuthViewModel.sessionState.value?.esActiva == true) {
                     resolvedAuthViewModel.sincronizarFcmToken(forzarConsultaFirebase = false)
-                    resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano()
+                    resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
+                        trasladoPrioritarioId = trasladoPrioritarioActual()
+                    )
                 }
                 primerResumeConsumido = true
             }
@@ -91,12 +105,26 @@ fun AppNavigation(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    // Al volver desde Detalle o QR a una pantalla principal de perfil, refresca avisos y estado de cobro/evaluación.
+    LaunchedEffect(rutaActual, sessionState?.idUsuario) {
+        val previa = rutaAnterior
+        rutaAnterior = rutaActual
+        val esPantallaPrincipal = rutaActual == Routes.SOLICITANTE ||
+            rutaActual == Routes.ADMINISTRADOR ||
+            rutaActual == Routes.CONDUCTOR
+        val veniaDePantallaSecundaria = previa != null &&
+            (previa.startsWith(Routes.DETALLE_VIAJE) || previa.startsWith(Routes.CONDUCTOR_QR))
+        if (esPantallaPrincipal && veniaDePantallaSecundaria && sessionState?.esActiva == true) {
+            resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano()
+        }
+    }
+
     // Al recibir un push FCM con la app abierta, reconcilia inmediatamente el traslado afectado.
     LaunchedEffect(resolvedViajeViewModel) {
         FcmNotificationEventBus.mensajesRecibidos.collect { parsed ->
             if (resolvedAuthViewModel.sessionState.value?.esActiva == true) {
                 resolvedViajeViewModel.reconciliarTrasladosEnSegundoPlano(
-                    trasladoPrioritarioId = parsed.trasladoId
+                    trasladoPrioritarioId = parsed.trasladoId ?: trasladoPrioritarioActual()
                 )
             }
         }

@@ -83,6 +83,32 @@ interface AvisoNotificacionDao {
     )
     suspend fun marcarTodosComoLeidos(ownerUserId: Long)
 
+    @Query(
+        """
+        DELETE FROM avisos_notificacion
+        WHERE ownerUserId = :ownerUserId AND trasladoId = :trasladoId
+        """
+    )
+    suspend fun eliminarAvisosDeTraslado(ownerUserId: Long, trasladoId: Long)
+
+    @Query(
+        """
+        DELETE FROM avisos_notificacion
+        WHERE ownerUserId = :ownerUserId AND trasladoId IS NOT NULL
+        """
+    )
+    suspend fun eliminarAvisosConTrasladoDeUsuario(ownerUserId: Long)
+
+    @Query(
+        """
+        DELETE FROM avisos_notificacion
+        WHERE ownerUserId = :ownerUserId
+          AND trasladoId IS NOT NULL
+          AND trasladoId NOT IN (:trasladoIds)
+        """
+    )
+    suspend fun eliminarAvisosFueraDeTraslados(ownerUserId: Long, trasladoIds: List<Long>)
+
     @Query("DELETE FROM avisos_notificacion WHERE ownerUserId = :ownerUserId")
     suspend fun eliminarAvisosDeUsuario(ownerUserId: Long)
 

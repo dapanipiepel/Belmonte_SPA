@@ -1,6 +1,8 @@
 package com.example.proyectobelmonte1
 
 import com.example.proyectobelmonte1.data.AuthRepository
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import com.example.proyectobelmonte1.data.InMemoryBaselineStore
 import com.example.proyectobelmonte1.data.NotificacionesRepository
 import com.example.proyectobelmonte1.data.Resultado
@@ -497,6 +499,105 @@ class FcmRecoverableNotificationsTest {
         assertEquals(EstadoViaje.CANCELADO, viajeDao.obtenerViajePorId(ownerId, 77L)?.estado)
     }
 
+    @Test
+    fun reconciliacionPurgaAvisosFueraDeAlcanceYDescartaPushDeOtroContexto() = runBlocking {
+        val ownerId = 41L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(listOf(trasladoDemo(10L, "ASIGNADO")))
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> =
+                if (id == 10L) {
+                    Response.success(trasladoDemo(10L, "ASIGNADO"))
+                } else {
+                    Response.error(403, """{"error":"Sin permisos"}""".toResponseBody("application/json".toMediaType()))
+                }
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(emptyList())
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { ownerId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        // Sembramos un aviso vigente (#10) y otro obsoleto (#999 que ya no pertenece al usuario)
+        notifRepo.registrarAvisoFcm(
+            ownerId,
+            FcmPayloadParser.parse("Traslado #10", "Asignado", mapOf("trasladoId" to "10", "estado" to "ASIGNADO"), "m10")
+        )
+        notifRepo.registrarAvisoFcm(
+            ownerId,
+            FcmPayloadParser.parse("Traslado #999", "De otro perfil", mapOf("trasladoId" to "999", "estado" to "EN_CURSO"), "m999")
+        )
+
+        // Un push verificado para un traslado 403 se descarta sin insertarse
+        val aceptadoAjeno = notifRepo.registrarAvisoFcmVerificado(
+            ownerId,
+            FcmPayloadParser.parse("Traslado #888", "Ajeno", mapOf("trasladoId" to "888", "estado" to "FINALIZADO"), "m888")
+        )
+        assertFalse(aceptadoAjeno)
+
+        // Al reconciliar la lista autoritativa, #999 se purga y #10 se conserva
+        val rec = notifRepo.reconciliarTraslados(ownerId)
+        assertTrue(rec.resultadoLista is Resultado.Exito)
+        val avisosRestantes = notifRepo.obtenerAvisos(ownerId)
+        assertEquals(1, avisosRestantes.size)
+        assertEquals(10L, avisosRestantes.first().trasladoId)
+    }
+
+    @Test
+    fun reconciliacionPreservaSnapshotTrasLimpiarRoomYDetectaPagoAprobado() = runBlocking {
+        val ownerId = 55L
+        val viajeDao = InMemoryViajeDao()
+        val avisoDao = InMemoryAvisoDao()
+        val baselineStore = InMemoryBaselineStore()
+
+        var pagadoEnServidor = false
+        val api = object : StubFcmApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> {
+                val traslado = trasladoDemo(200L, "FINALIZADO").let { base ->
+                    if (pagadoEnServidor) {
+                        base.copy(
+                            estadoPago = "APROBADO",
+                            numeroBoleta = "BOL-2026-000999",
+                            fechaPago = "2026-12-01T15:30:00Z"
+                        )
+                    } else {
+                        base
+                    }
+                }
+                return Response.success(listOf(traslado))
+            }
+
+            override suspend fun obtenerTrasladoPorId(id: Long): Response<TrasladoResponse> =
+                Response.success(obtenerTraslados().body()!!.first())
+
+            override suspend fun obtenerHistorialTraslado(id: Long): Response<List<HistorialTrasladoDto>> =
+                Response.success(emptyList())
+        }
+
+        val viajeRepo = ViajeRepository(viajeDao, api, ownerUserIdProvider = { ownerId })
+        val notifRepo = NotificacionesRepository(avisoDao, viajeRepo, baselineStore)
+
+        // Primera sincronización establece línea base y snapshot (sin inundar avisos viejos)
+        val primera = notifRepo.reconciliarTraslados(ownerId)
+        assertTrue(primera.avisosNuevos.isEmpty())
+
+        // Simulamos cierre de sesión que limpia Room del usuario, y posterior re-login tras pago
+        viajeRepo.limpiarCacheUsuario(ownerId)
+        pagadoEnServidor = true
+
+        val segunda = notifRepo.reconciliarTraslados(ownerId)
+        assertEquals(1, segunda.avisosNuevos.size)
+        assertEquals(FcmPayloadParser.ESTADO_PAGO_APROBADO, segunda.avisosNuevos.first().estado)
+        assertTrue(segunda.avisosNuevos.first().cuerpo.contains("BOL-2026-000999"))
+        assertEquals("APROBADO", viajeDao.obtenerViajePorId(ownerId, 200L)?.estadoPago)
+    }
+
     // --- Helpers y Fakes en memoria ---
 
     private fun sesionActivaDemo(idUsuario: Long) = UserSession(
@@ -650,6 +751,25 @@ class FcmRecoverableNotificationsTest {
         override suspend fun marcarTodosComoLeidos(ownerUserId: Long) {
             state.value = state.value.map {
                 if (it.ownerUserId == ownerUserId) it.copy(leido = true) else it
+            }
+        }
+
+        override suspend fun eliminarAvisosDeTraslado(ownerUserId: Long, trasladoId: Long) {
+            state.value = state.value.filterNot {
+                it.ownerUserId == ownerUserId && it.trasladoId == trasladoId
+            }
+        }
+
+        override suspend fun eliminarAvisosConTrasladoDeUsuario(ownerUserId: Long) {
+            state.value = state.value.filterNot {
+                it.ownerUserId == ownerUserId && it.trasladoId != null
+            }
+        }
+
+        override suspend fun eliminarAvisosFueraDeTraslados(ownerUserId: Long, trasladoIds: List<Long>) {
+            val permitidos = trasladoIds.toSet()
+            state.value = state.value.filterNot {
+                it.ownerUserId == ownerUserId && it.trasladoId != null && it.trasladoId !in permitidos
             }
         }
 

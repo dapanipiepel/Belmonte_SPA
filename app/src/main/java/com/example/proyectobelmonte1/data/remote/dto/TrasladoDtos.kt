@@ -54,6 +54,23 @@ data class CrearTrasladoRequest(
     @SerializedName("montoEstimado") val montoEstimado: BigDecimal? = null
 )
 
+data class PagoResumenTrasladoDto(
+    @SerializedName(value = "pagoId", alternate = ["id", "pago_id"]) val pagoId: Long? = null,
+    @SerializedName(value = "monto", alternate = ["montoPago", "monto_pago", "montoPagado"]) val monto: BigDecimal? = null,
+    @SerializedName(value = "metodoPago", alternate = ["metodo_pago", "metodo"]) val metodoPago: String? = null,
+    @SerializedName(value = "estadoPago", alternate = ["estado", "estado_pago", "estadoCobro", "status"]) val estadoPago: String? = null,
+    @SerializedName(value = "pagado", alternate = ["aprobado", "pagoAprobado", "cobrado"]) val pagado: Boolean? = null,
+    @SerializedName(value = "numeroBoleta", alternate = ["numero_boleta", "boleta", "folioBoleta"]) val numeroBoleta: String? = null,
+    @SerializedName(value = "fechaPago", alternate = ["fecha_pago", "fechaConfirmacion"]) val fechaPago: String? = null
+)
+
+data class EvaluacionResumenTrasladoDto(
+    @SerializedName(value = "evaluacionId", alternate = ["id", "evaluacion_id"]) val evaluacionId: Long? = null,
+    @SerializedName(value = "calificacion", alternate = ["puntuacion", "puntaje", "estrellas"]) val calificacion: Int? = null,
+    @SerializedName(value = "comentario", alternate = ["comentarioEvaluacion", "comentario_evaluacion"]) val comentario: String? = null,
+    @SerializedName(value = "fechaCreacion", alternate = ["fechaEvaluacion", "fecha_creacion", "fecha_evaluacion"]) val fechaCreacion: String? = null
+)
+
 data class TrasladoResponse(
     @SerializedName("id") val id: Long,
     @SerializedName("solicitanteId") val solicitanteId: Long? = null,
@@ -70,19 +87,22 @@ data class TrasladoResponse(
     @SerializedName(value = "duracionEstimadaMinutos", alternate = ["duracionMinutos", "tiempoEstimadoMinutos"]) val duracionEstimadaMinutos: Int? = null,
     @SerializedName(value = "montoCalculado", alternate = ["montoEstimado", "tarifaCalculada", "tarifa", "montoViaje"]) val montoCalculado: BigDecimal? = null,
     @SerializedName("fuenteRuta") val fuenteRuta: String? = null,
-    @SerializedName("pagoId") val pagoId: Long? = null,
-    @SerializedName(value = "montoPago", alternate = ["monto"]) val montoPago: BigDecimal? = null,
-    @SerializedName("metodoPago") val metodoPago: String? = null,
-    @SerializedName("estadoPago") val estadoPago: String? = null,
-    @SerializedName("numeroBoleta") val numeroBoleta: String? = null,
-    @SerializedName("fechaPago") val fechaPago: String? = null,
-    @SerializedName("evaluado") val evaluado: Boolean? = null,
-    @SerializedName("evaluacionId") val evaluacionId: Long? = null,
-    @SerializedName("calificacion") val calificacion: Int? = null,
-    @SerializedName(value = "comentarioEvaluacion", alternate = ["comentario"]) val comentarioEvaluacion: String? = null,
-    @SerializedName(value = "fechaEvaluacion", alternate = ["fechaCreacionEvaluacion"]) val fechaEvaluacion: String? = null,
+    @SerializedName(value = "pagoId", alternate = ["pago_id"]) val pagoId: Long? = null,
+    @SerializedName(value = "montoPago", alternate = ["monto", "monto_pago", "montoPagado", "montoCobrado"]) val montoPago: BigDecimal? = null,
+    @SerializedName(value = "metodoPago", alternate = ["metodo_pago"]) val metodoPago: String? = null,
+    @SerializedName(value = "estadoPago", alternate = ["estado_pago", "estadoCobro", "estado_cobro"]) val estadoPago: String? = null,
+    @SerializedName(value = "numeroBoleta", alternate = ["numero_boleta", "boleta", "folioBoleta"]) val numeroBoleta: String? = null,
+    @SerializedName(value = "fechaPago", alternate = ["fecha_pago"]) val fechaPago: String? = null,
+    @SerializedName(value = "evaluado", alternate = ["yaEvaluado", "calificado", "tieneEvaluacion"]) val evaluado: Boolean? = null,
+    @SerializedName(value = "evaluacionId", alternate = ["evaluacion_id"]) val evaluacionId: Long? = null,
+    @SerializedName(value = "calificacion", alternate = ["puntuacion", "puntaje", "estrellas"]) val calificacion: Int? = null,
+    @SerializedName(value = "comentarioEvaluacion", alternate = ["comentario", "comentario_evaluacion"]) val comentarioEvaluacion: String? = null,
+    @SerializedName(value = "fechaEvaluacion", alternate = ["fechaCreacionEvaluacion", "fecha_evaluacion"]) val fechaEvaluacion: String? = null,
     @SerializedName("promedioCalificacionConductor") val promedioCalificacionConductor: Double? = null,
-    @SerializedName("totalEvaluacionesConductor") val totalEvaluacionesConductor: Int? = null
+    @SerializedName("totalEvaluacionesConductor") val totalEvaluacionesConductor: Int? = null,
+    @SerializedName(value = "pagado", alternate = ["pagoAprobado", "estaPagado", "cobrado"]) val pagado: Boolean? = null,
+    @SerializedName(value = "pago", alternate = ["pagoWebpay", "ultimoPago"]) val pago: PagoResumenTrasladoDto? = null,
+    @SerializedName(value = "evaluacion", alternate = ["evaluacionTraslado"]) val evaluacion: EvaluacionResumenTrasladoDto? = null
 ) {
     val estadoSeguro: String
         get() = estado ?: "PENDIENTE"
@@ -90,17 +110,48 @@ data class TrasladoResponse(
     val pasajerosSeguros: List<Long>
         get() = pasajeroIds ?: emptyList()
 
+    val pagoIdEfectivo: Long?
+        get() = pagoId ?: pago?.pagoId
+
+    val montoPagoEfectivo: BigDecimal?
+        get() = montoPago ?: pago?.monto
+
+    val metodoPagoEfectivo: String?
+        get() = (metodoPago ?: pago?.metodoPago)?.trim()?.ifBlank { null }
+
+    val numeroBoletaEfectivo: String?
+        get() = (numeroBoleta ?: pago?.numeroBoleta)?.trim()?.ifBlank { null }
+
+    val fechaPagoEfectiva: String?
+        get() = (fechaPago ?: pago?.fechaPago)?.trim()?.ifBlank { null }
+
     val estadoPagoNormalizado: String?
-        get() = estadoPago?.trim()?.uppercase()?.ifBlank { null }
+        get() = normalizarEstadoPagoDto(
+            estadoRaw = estadoPago ?: pago?.estadoPago,
+            pagadoFlag = pagado ?: pago?.pagado,
+            numeroBoleta = numeroBoletaEfectivo
+        )
 
     val pagoAprobado: Boolean
         get() = estadoPagoNormalizado == "APROBADO"
 
     val montoVigente: BigDecimal?
-        get() = montoPago ?: montoCalculado
+        get() = montoPagoEfectivo ?: montoCalculado
+
+    val evaluacionIdEfectivo: Long?
+        get() = evaluacionId ?: evaluacion?.evaluacionId
+
+    val calificacionEfectiva: Int?
+        get() = (calificacion ?: evaluacion?.calificacion)?.takeIf { it in 1..5 }
+
+    val comentarioEvaluacionEfectivo: String?
+        get() = (comentarioEvaluacion ?: evaluacion?.comentario)?.trim()?.ifBlank { null }
+
+    val fechaEvaluacionEfectiva: String?
+        get() = (fechaEvaluacion ?: evaluacion?.fechaCreacion)?.trim()?.ifBlank { null }
 
     val estaEvaluado: Boolean
-        get() = evaluado == true || evaluacionId != null || calificacion != null
+        get() = evaluado == true || evaluacionIdEfectivo != null || calificacionEfectiva != null
 
     val resumenPasajeros: String
         get() {
@@ -111,6 +162,23 @@ data class TrasladoResponse(
                 else -> "${ids.size} pasajeros (${ids.joinToString(", ") { "#$it" }})"
             }
         }
+}
+
+internal fun normalizarEstadoPagoDto(
+    estadoRaw: String?,
+    pagadoFlag: Boolean? = null,
+    numeroBoleta: String? = null
+): String? {
+    val norm = estadoRaw?.trim()?.uppercase()?.ifBlank { null }
+    return when (norm) {
+        "APROBADO", "PAGADO", "COMPLETADO", "CONFIRMADO", "AUTHORIZED", "PAID", "APPROVED" -> "APROBADO"
+        "RECHAZADO", "FALLIDO", "ANULADO", "CANCELADO_PAGO", "REJECTED", "FAILED" -> "RECHAZADO"
+        "PENDIENTE", "SIN_PAGO", "NO_PAGADO", "IMPAGO", "PENDING", "UNPAID" -> {
+            if (pagadoFlag == true || !numeroBoleta.isNullOrBlank()) "APROBADO" else null
+        }
+        null -> if (pagadoFlag == true || !numeroBoleta.isNullOrBlank()) "APROBADO" else null
+        else -> if (pagadoFlag == true || !numeroBoleta.isNullOrBlank()) "APROBADO" else norm
+    }
 }
 
 data class AsignarTrasladoRequest(

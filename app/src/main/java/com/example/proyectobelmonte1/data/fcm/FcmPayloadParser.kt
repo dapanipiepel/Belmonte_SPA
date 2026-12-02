@@ -175,6 +175,9 @@ object FcmPayloadParser {
         }
     }
 
+    const val ESTADO_PAGO_APROBADO = "PAGO_APROBADO"
+    const val ESTADO_PAGO_RECHAZADO = "PAGO_RECHAZADO"
+
     fun tituloPorDefecto(trasladoId: Long?, estado: String?): String {
         val prefijo = if (trasladoId != null) "Traslado #$trasladoId" else "Belmonte Traslados"
         return when (normalizarEstado(estado)) {
@@ -182,8 +185,22 @@ object FcmPayloadParser {
             "EN_CURSO" -> "$prefijo en curso"
             "FINALIZADO" -> "$prefijo finalizado"
             "CANCELADO" -> "$prefijo cancelado"
+            ESTADO_PAGO_APROBADO -> "Pago confirmado · $prefijo"
+            ESTADO_PAGO_RECHAZADO -> "Pago rechazado · $prefijo"
             else -> prefijo
         }
+    }
+
+    fun etiquetaEstadoAviso(estado: String?): String? = when (normalizarEstado(estado)) {
+        "PENDIENTE" -> "Pendiente"
+        "ASIGNADO" -> "Asignado"
+        "EN_CURSO" -> "En curso"
+        "FINALIZADO" -> "Finalizado"
+        "CANCELADO" -> "Cancelado"
+        ESTADO_PAGO_APROBADO -> "Pago aprobado"
+        ESTADO_PAGO_RECHAZADO -> "Pago rechazado"
+        null -> null
+        else -> normalizarEstado(estado)
     }
 
     fun cuerpoPorDefecto(
@@ -212,6 +229,16 @@ object FcmPayloadParser {
                 "El traslado #$trasladoId fue cancelado."
             } else {
                 "Un traslado ha sido cancelado."
+            }
+            ESTADO_PAGO_APROBADO -> if (trasladoId != null) {
+                "El pago del traslado #$trasladoId fue confirmado."
+            } else {
+                "Se confirmó el pago de un traslado."
+            }
+            ESTADO_PAGO_RECHAZADO -> if (trasladoId != null) {
+                "El pago del traslado #$trasladoId fue rechazado."
+            } else {
+                "Se rechazó el pago de un traslado."
             }
             else -> if (trasladoId != null) {
                 "Actualización en el traslado #$trasladoId."

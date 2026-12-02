@@ -89,7 +89,23 @@ class DefaultAppContainer(
         NotificacionesRepository(
             avisoDao = database.avisoNotificacionDao(),
             viajeRepository = viajeRepository,
-            baselineStore = sessionManager
+            baselineStore = sessionManager,
+            enriquecedorTraslado = { traslado ->
+                var resultado = traslado
+                if (resultado.estadoPagoNormalizado == null) {
+                    sessionManager.obtenerPagosConfirmados()[resultado.id]?.let { pago ->
+                        resultado = com.example.proyectobelmonte1.view.components.TrasladoUiRules
+                            .aplicarPagoEnTraslado(resultado, pago)
+                    }
+                }
+                if (!resultado.estaEvaluado) {
+                    sessionManager.obtenerEvaluacionesConfirmadas()[resultado.id]?.let { eval ->
+                        resultado = com.example.proyectobelmonte1.view.components.TrasladoUiRules
+                            .aplicarEvaluacionEnTraslado(resultado, eval)
+                    }
+                }
+                resultado
+            }
         )
     }
 

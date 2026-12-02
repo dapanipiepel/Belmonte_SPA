@@ -90,7 +90,10 @@ fun DetalleViajeScreen(
         viajeViewModel.cargarDetalle(viajeId)
     }
 
-    // Al volver desde Chrome Custom Tabs / navegador de Webpay, confirma automáticamente el pago
+    var primerResumeConsumido by remember(viajeId) { mutableStateOf(false) }
+
+    // Al volver desde Chrome Custom Tabs / navegador de Webpay, confirma automáticamente el pago;
+    // en cualquier otro regreso a primer plano, refresca detalle, cobro, evaluación y lectura de avisos.
     DisposableEffect(lifecycleOwner, viajeId) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -102,7 +105,10 @@ fun DetalleViajeScreen(
                     !viajeViewModel.procesandoPagoWebpay
                 ) {
                     viajeViewModel.confirmarPagoWebpay(trasladoId = viajeId, cancelado = false)
+                } else if (primerResumeConsumido) {
+                    viajeViewModel.cargarDetalle(viajeId)
                 }
+                primerResumeConsumido = true
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)

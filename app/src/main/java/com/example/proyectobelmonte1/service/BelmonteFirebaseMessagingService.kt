@@ -57,8 +57,6 @@ class BelmonteFirebaseMessagingService : FirebaseMessagingService() {
             sentTimeMillis = remoteMessage.sentTime.takeIf { it > 0L } ?: System.currentTimeMillis()
         )
 
-        BelmonteNotificationHelper.mostrarNotificacion(applicationContext, parsed)
-
         val appContext = applicationContext
         serviceScope.launch {
             try {
@@ -71,19 +69,20 @@ class BelmonteFirebaseMessagingService : FirebaseMessagingService() {
                 if (session != null && session.esActiva) {
                     val container = AppContainerProvider.get(appContext)
                     val repoNotif = container.notificacionesRepository
-                    repoNotif?.registrarAvisoFcm(session.idUsuario, parsed)
+                    val autorizado = repoNotif?.registrarAvisoFcmVerificado(
+                        ownerUserId = session.idUsuario,
+                        parsed = parsed
+                    ) ?: true
 
-                    FcmNotificationEventBus.publicarMensajeRecibido(parsed)
-
-                    if (parsed.trasladoId != null) {
-                        repoNotif?.reconciliarTrasladoEspecifico(
-                            ownerUserId = session.idUsuario,
-                            trasladoId = parsed.trasladoId
-                        )
+                    if (autorizado) {
+                        BelmonteNotificationHelper.mostrarNotificacion(appContext, parsed)
+                        FcmNotificationEventBus.publicarMensajeRecibido(parsed)
                     }
+                } else {
+                    BelmonteNotificationHelper.mostrarNotificacion(appContext, parsed)
                 }
             } catch (_: Throwable) {
-                // La reconciliación volverá a ejecutarse al abrir la app o recuperar red
+                BelmonteNotificationHelper.mostrarNotificacion(appContext, parsed)
             }
         }
     }

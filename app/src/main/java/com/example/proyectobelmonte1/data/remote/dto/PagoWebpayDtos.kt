@@ -63,7 +63,10 @@ data class ConfirmarWebpayResponse(
     @SerializedName("fechaPago") val fechaPago: String? = null
 ) {
     val estadoPagoNormalizado: String
-        get() = estadoPago?.trim()?.uppercase()?.ifBlank { null } ?: "DESCONOCIDO"
+        get() = normalizarEstadoPagoDto(
+            estadoRaw = estadoPago,
+            numeroBoleta = numeroBoleta
+        ) ?: "DESCONOCIDO"
 
     val metodoPagoSeguro: String
         get() = metodoPago?.trim()?.uppercase()?.ifBlank { null } ?: "WEBPAY"

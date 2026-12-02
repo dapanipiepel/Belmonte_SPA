@@ -92,6 +92,78 @@ class ViajeRepository(
         keyStore.clearAll()
     }
 
+    suspend fun sincronizarResumenPagoYEvaluacionLocal(
+        traslado: TrasladoResponse,
+        ownerUserId: Long = ownerUserIdProvider()
+    ) {
+        if (ownerUserId <= 0L || traslado.id <= 0L) return
+        val existente = viajeDao.obtenerViajePorId(ownerUserId, traslado.id) ?: return
+        val pagoActual = traslado.estadoPagoNormalizado
+        val evaluadoActual = traslado.estaEvaluado
+        val necesitaPago = pagoActual != null && (
+            existente.estadoPago != pagoActual ||
+                (pagoActual == "APROBADO" && existente.numeroBoleta.isNullOrBlank() && !traslado.numeroBoletaEfectivo.isNullOrBlank())
+            )
+        val necesitaEval = evaluadoActual && (
+            !existente.evaluado ||
+                (existente.calificacion == null && traslado.calificacionEfectiva != null)
+            )
+        if (!necesitaPago && !necesitaEval) return
+
+        viajeDao.insertarViaje(
+            existente.copy(
+                estadoPago = pagoActual ?: existente.estadoPago,
+                numeroBoleta = when {
+                    pagoActual == "APROBADO" -> traslado.numeroBoletaEfectivo ?: existente.numeroBoleta
+                    pagoActual == "RECHAZADO" -> null
+                    else -> existente.numeroBoleta
+                },
+                fechaPago = traslado.fechaPagoEfectiva ?: existente.fechaPago,
+                montoPago = traslado.montoPagoEfectivo?.toDouble() ?: existente.montoPago,
+                metodoPago = traslado.metodoPagoEfectivo ?: existente.metodoPago,
+                evaluado = existente.evaluado || evaluadoActual,
+                calificacion = traslado.calificacionEfectiva ?: existente.calificacion,
+                comentarioEvaluacion = traslado.comentarioEvaluacionEfectivo ?: existente.comentarioEvaluacion,
+                fechaEvaluacion = traslado.fechaEvaluacionEfectiva ?: existente.fechaEvaluacion,
+                promedioCalificacionConductor = traslado.promedioCalificacionConductor
+                    ?: existente.promedioCalificacionConductor,
+                totalEvaluacionesConductor = traslado.totalEvaluacionesConductor
+                    ?: existente.totalEvaluacionesConductor
+            )
+        )
+    }
+
+    private fun mergearRespaldoConfirmado(
+        remoto: TrasladoResponse,
+        local: Viaje?
+    ): TrasladoResponse {
+        if (local == null) return remoto
+        var resultado = remoto
+        val estadoPagoLocal = local.estadoPago?.trim()?.uppercase()?.ifBlank { null }
+        if (resultado.estadoPagoNormalizado == null && estadoPagoLocal == "APROBADO") {
+            resultado = resultado.copy(
+                estadoPago = "APROBADO",
+                numeroBoleta = resultado.numeroBoletaEfectivo ?: local.numeroBoleta,
+                fechaPago = resultado.fechaPagoEfectiva ?: local.fechaPago,
+                montoPago = resultado.montoPagoEfectivo ?: local.montoPago?.let { BigDecimal.valueOf(it) },
+                metodoPago = resultado.metodoPagoEfectivo ?: local.metodoPago
+            )
+        }
+        if (!resultado.estaEvaluado && (local.evaluado || local.calificacion != null)) {
+            resultado = resultado.copy(
+                evaluado = true,
+                calificacion = resultado.calificacionEfectiva ?: local.calificacion,
+                comentarioEvaluacion = resultado.comentarioEvaluacionEfectivo ?: local.comentarioEvaluacion,
+                fechaEvaluacion = resultado.fechaEvaluacionEfectiva ?: local.fechaEvaluacion,
+                promedioCalificacionConductor = resultado.promedioCalificacionConductor
+                    ?: local.promedioCalificacionConductor,
+                totalEvaluacionesConductor = resultado.totalEvaluacionesConductor
+                    ?: local.totalEvaluacionesConductor
+            )
+        }
+        return resultado
+    }
+
     // --- CONSULTAS REMOTAS ---
 
     suspend fun obtenerTrasladosRemotos(
@@ -102,14 +174,20 @@ class ViajeRepository(
             val response = api.obtenerTraslados()
             if (response.isSuccessful) {
                 val lista = response.body() ?: emptyList()
-                if (ownerUserId > 0L) {
+                val listaCombinada = if (ownerUserId > 0L) {
                     if (lista.isEmpty()) {
                         limpiarCacheUsuario(ownerUserId)
+                        emptyList()
                     } else {
-                        viajeDao.sincronizarViajes(ownerUserId, lista.map { it.aViaje(ownerUserId) })
+                        val existentesPorId = viajeDao.obtenerViajes(ownerUserId).associateBy { it.id }
+                        val combinados = lista.map { mergearRespaldoConfirmado(it, existentesPorId[it.id]) }
+                        viajeDao.sincronizarViajes(ownerUserId, combinados.map { it.aViaje(ownerUserId) })
+                        combinados
                     }
+                } else {
+                    lista
                 }
-                Resultado.Exito(lista)
+                Resultado.Exito(listaCombinada)
             } else {
                 Resultado.ErrorNegocio(response.code(), ApiErrorParser.parse(response))
             }
@@ -150,12 +228,17 @@ class ViajeRepository(
             val response = api.obtenerTrasladoPorId(trasladoId)
             if (response.isSuccessful && response.body() != null) {
                 val traslado = response.body()!!
-                if (ownerUserId > 0L) {
-                    viajeDao.insertarViaje(traslado.aViaje(ownerUserId))
+                val combinado = if (ownerUserId > 0L) {
+                    val existente = viajeDao.obtenerViajePorId(ownerUserId, trasladoId)
+                    val merged = mergearRespaldoConfirmado(traslado, existente)
+                    viajeDao.insertarViaje(merged.aViaje(ownerUserId))
+                    merged
+                } else {
+                    traslado
                 }
-                Resultado.Exito(traslado)
+                Resultado.Exito(combinado)
             } else {
-                if (response.code() == 404 && ownerUserId > 0L) {
+                if ((response.code() == 403 || response.code() == 404) && ownerUserId > 0L) {
                     viajeDao.obtenerViajePorId(ownerUserId, trasladoId)?.let { obsoleto ->
                         viajeDao.eliminarViaje(obsoleto)
                     }
@@ -534,14 +617,14 @@ fun TrasladoResponse.aViaje(ownerUserId: Long = 0L): Viaje {
         montoCalculado = montoCalculado?.toDouble(),
         fuenteRuta = fuenteRuta,
         estadoPago = estadoPagoNormalizado,
-        numeroBoleta = numeroBoleta,
-        fechaPago = fechaPago,
-        montoPago = montoPago?.toDouble(),
-        metodoPago = metodoPago,
+        numeroBoleta = numeroBoletaEfectivo,
+        fechaPago = fechaPagoEfectiva,
+        montoPago = montoPagoEfectivo?.toDouble(),
+        metodoPago = metodoPagoEfectivo,
         evaluado = estaEvaluado,
-        calificacion = calificacion,
-        comentarioEvaluacion = comentarioEvaluacion,
-        fechaEvaluacion = fechaEvaluacion,
+        calificacion = calificacionEfectiva,
+        comentarioEvaluacion = comentarioEvaluacionEfectivo,
+        fechaEvaluacion = fechaEvaluacionEfectiva,
         promedioCalificacionConductor = promedioCalificacionConductor,
         totalEvaluacionesConductor = totalEvaluacionesConductor
     )

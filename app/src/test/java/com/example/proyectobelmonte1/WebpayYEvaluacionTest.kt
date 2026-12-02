@@ -466,9 +466,9 @@ class WebpayYEvaluacionTest {
         assertFalse(TrasladoUiRules.puedePagarWebpay("SOLICITANTE", "ASIGNADO", null, modoOffline = false))
         assertFalse(TrasladoUiRules.puedePagarWebpay("CONDUCTOR", "ASIGNADO", null, modoOffline = false))
 
-        // CU-14: solo FINALIZADO, no evaluado previamente, SOLICITANTE o ADMINISTRADOR, con red
+        // CU-14: solo FINALIZADO, no evaluado previamente, únicamente SOLICITANTE (pasajero), con red
         assertTrue(TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", "FINALIZADO", evaluado = false, modoOffline = false))
-        assertTrue(TrasladoUiRules.puedeEvaluarTraslado("ADMINISTRADOR", "FINALIZADO", evaluado = false, modoOffline = false))
+        assertFalse(TrasladoUiRules.puedeEvaluarTraslado("ADMINISTRADOR", "FINALIZADO", evaluado = false, modoOffline = false))
         assertFalse(TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", "FINALIZADO", evaluado = true, modoOffline = false))
         assertFalse(TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", "EN_CURSO", evaluado = false, modoOffline = false))
         assertFalse(TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", "ASIGNADO", evaluado = false, modoOffline = false))
@@ -564,6 +564,102 @@ class WebpayYEvaluacionTest {
                 isDebug = true
             )
         )
+    }
+
+    @Test
+    fun normalizacionDtoSoportaFormatosAlternativosDePagoYEvaluacionYEstadoCobroSolicitante() {
+        val gson = Gson()
+
+        val jsonPagadoAlternativo = """
+            {
+              "id": 301,
+              "estado": "FINALIZADO",
+              "estado_pago": "PAGADO",
+              "numero_boleta": "BOL-2026-000801",
+              "monto_pago": 28500
+            }
+        """.trimIndent()
+        val tPagado = gson.fromJson(jsonPagadoAlternativo, TrasladoResponse::class.java)
+        assertEquals("APROBADO", tPagado.estadoPagoNormalizado)
+        assertTrue(tPagado.pagoAprobado)
+        assertEquals("BOL-2026-000801", tPagado.numeroBoletaEfectivo)
+        assertEquals(
+            "Pagado · Boleta BOL-2026-000801",
+            TrasladoUiRules.estadoCobroViaje(tPagado.estadoSeguro, tPagado.estadoPagoNormalizado, tPagado.numeroBoletaEfectivo)
+        )
+
+        val jsonAnidado = """
+            {
+              "id": 302,
+              "estado": "FINALIZADO",
+              "pago": {
+                "pagoId": 99,
+                "estado": "COMPLETADO",
+                "numeroBoleta": "BOL-2026-000802",
+                "monto": 19900
+              },
+              "evaluacion": {
+                "id": 44,
+                "calificacion": 5,
+                "comentario": "Excelente servicio"
+              }
+            }
+        """.trimIndent()
+        val tAnidado = gson.fromJson(jsonAnidado, TrasladoResponse::class.java)
+        assertEquals("APROBADO", tAnidado.estadoPagoNormalizado)
+        assertEquals("BOL-2026-000802", tAnidado.numeroBoletaEfectivo)
+        assertTrue(tAnidado.estaEvaluado)
+        assertEquals(5, tAnidado.calificacionEfectiva)
+        assertEquals("Excelente servicio", tAnidado.comentarioEvaluacionEfectivo)
+        assertFalse(
+            TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", tAnidado.estadoSeguro, tAnidado.estaEvaluado, modoOffline = false)
+        )
+    }
+
+    @Test
+    fun obtenerTrasladosRemotosPreservaPagoAprobadoYEvaluacionPorOwnerSinAfectarOtroUsuario() = runBlocking {
+        val dao = InMemoryViajeDao()
+        dao.insertarViajes(
+            listOf(
+                viajeDemo(id = 400L, ownerUserId = 10L, estado = EstadoViaje.FINALIZADO).copy(
+                    estadoPago = "APROBADO",
+                    numeroBoleta = "BOL-2026-000400",
+                    evaluado = true,
+                    calificacion = 5,
+                    numeroVuelo = "LA123"
+                ),
+                viajeDemo(id = 400L, ownerUserId = 20L, estado = EstadoViaje.FINALIZADO)
+            )
+        )
+
+        val api = object : StubApiService() {
+            override suspend fun obtenerTraslados(): Response<List<TrasladoResponse>> =
+                Response.success(
+                    listOf(
+                        TrasladoResponse(
+                            id = 400L,
+                            estado = "FINALIZADO",
+                            numeroVuelo = null,
+                            estadoPago = null,
+                            evaluado = null
+                        )
+                    )
+                )
+        }
+
+        val repoOwner10 = ViajeRepository(viajeDao = dao, apiService = api, ownerUserIdProvider = { 10L })
+        val res10 = repoOwner10.obtenerTrasladosRemotos(10L) as Resultado.Exito
+        val t10 = res10.datos.first()
+        assertEquals("APROBADO", t10.estadoPagoNormalizado)
+        assertEquals("BOL-2026-000400", t10.numeroBoletaEfectivo)
+        assertTrue(t10.estaEvaluado)
+        assertEquals(5, t10.calificacionEfectiva)
+        assertNull("numeroVuelo limpiado en servidor no debe restaurarse desde caché", t10.numeroVuelo)
+
+        // Usuario 20 permanece aislado sin recibir datos de Room del usuario 10
+        val cached20 = dao.obtenerViajePorId(20L, 400L)
+        assertNull(cached20?.estadoPago)
+        assertFalse(cached20?.evaluado == true)
     }
 
     private fun viajeDemo(

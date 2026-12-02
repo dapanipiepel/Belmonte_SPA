@@ -3,6 +3,7 @@ package com.example.proyectobelmonte1.view.components
 import com.example.proyectobelmonte1.data.remote.dto.ConfirmarWebpayResponse
 import com.example.proyectobelmonte1.data.remote.dto.EvaluacionTrasladoResponse
 import com.example.proyectobelmonte1.data.remote.dto.TrasladoResponse
+import com.example.proyectobelmonte1.data.remote.dto.normalizarEstadoPagoDto
 import com.example.proyectobelmonte1.data.ruta.Coordenadas
 import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
 import com.example.proyectobelmonte1.data.ruta.RutaTarifaCalculator
@@ -100,6 +101,16 @@ object TrasladoUiRules {
 
     fun normalizarRol(rol: String?): String =
         rol?.trim()?.uppercase().orEmpty()
+
+    fun normalizarEstadoPago(
+        estadoPago: String?,
+        numeroBoleta: String? = null,
+        pagado: Boolean? = null
+    ): String? = normalizarEstadoPagoDto(
+        estadoRaw = estadoPago,
+        pagadoFlag = pagado,
+        numeroBoleta = numeroBoleta
+    )
 
     fun etiquetaEstado(estado: String?): String = when (normalizarEstado(estado)) {
         "PENDIENTE" -> "Pendiente"
@@ -454,14 +465,14 @@ object TrasladoUiRules {
         if (normalizarRol(rol) != "ADMINISTRADOR") return false
         val estNorm = normalizarEstado(estado)
         if (estNorm == "CANCELADO") return false
-        val pagoNorm = estadoPago?.trim()?.uppercase()
+        val pagoNorm = normalizarEstadoPago(estadoPago)
         return pagoNorm != "APROBADO"
     }
 
     /**
      * Reglas CU-14: Determina si el usuario puede calificar el traslado y al conductor.
      * Habilitado únicamente cuando el traslado está en estado FINALIZADO, no fue evaluado previamente,
-     * hay conexión y el rol es SOLICITANTE o ADMINISTRADOR (no el propio CONDUCTOR).
+     * hay conexión y el rol es SOLICITANTE (pasajero). Ni ADMINISTRADOR ni CONDUCTOR pueden calificar.
      */
     fun puedeEvaluarTraslado(
         rol: String?,
@@ -471,7 +482,7 @@ object TrasladoUiRules {
     ): Boolean {
         if (modoOffline || evaluado) return false
         val rolNorm = normalizarRol(rol)
-        if (rolNorm != "SOLICITANTE" && rolNorm != "ADMINISTRADOR") return false
+        if (rolNorm != "SOLICITANTE") return false
         return normalizarEstado(estado) == "FINALIZADO"
     }
 
@@ -523,7 +534,7 @@ object TrasladoUiRules {
         numeroBoleta: String? = null
     ): String {
         val estadoNorm = normalizarEstado(estadoTraslado)
-        val pagoNorm = estadoPago?.trim()?.uppercase()?.ifBlank { null }
+        val pagoNorm = normalizarEstadoPago(estadoPago, numeroBoleta)
         return when {
             pagoNorm == "APROBADO" -> if (!numeroBoleta.isNullOrBlank()) {
                 "Pagado · Boleta $numeroBoleta"
@@ -579,12 +590,17 @@ object TrasladoUiRules {
     ): TrasladoResponse {
         val aprobado = pago.estaAprobado
         return traslado.copy(
-            pagoId = pago.pagoId ?: traslado.pagoId,
-            montoPago = pago.monto ?: traslado.montoPago,
+            pagoId = pago.pagoId ?: traslado.pagoIdEfectivo,
+            montoPago = pago.monto ?: traslado.montoPagoEfectivo,
             metodoPago = pago.metodoPagoSeguro,
             estadoPago = pago.estadoPagoNormalizado,
-            numeroBoleta = if (aprobado) pago.numeroBoleta else null,
-            fechaPago = pago.fechaPago ?: traslado.fechaPago
+            pagado = aprobado,
+            numeroBoleta = if (aprobado) {
+                pago.numeroBoleta?.trim()?.ifBlank { null } ?: traslado.numeroBoletaEfectivo
+            } else {
+                null
+            },
+            fechaPago = pago.fechaPago?.trim()?.ifBlank { null } ?: traslado.fechaPagoEfectiva
         )
     }
 
@@ -700,14 +716,14 @@ object TrasladoUiRules {
                 montoCalculado = traslado.montoCalculado ?: estimacionRespaldo?.montoCalculado,
                 fuenteRuta = traslado.fuenteRuta ?: estimacionRespaldo?.fuente?.codigo,
                 estadoPago = traslado.estadoPagoNormalizado,
-                numeroBoleta = traslado.numeroBoleta?.trim()?.ifBlank { null },
-                fechaPago = traslado.fechaPago?.trim()?.ifBlank { null },
-                montoPago = traslado.montoPago,
-                metodoPago = traslado.metodoPago?.trim()?.ifBlank { null },
+                numeroBoleta = traslado.numeroBoletaEfectivo,
+                fechaPago = traslado.fechaPagoEfectiva,
+                montoPago = traslado.montoPagoEfectivo,
+                metodoPago = traslado.metodoPagoEfectivo,
                 evaluado = traslado.estaEvaluado,
-                calificacion = traslado.calificacion,
-                comentarioEvaluacion = traslado.comentarioEvaluacion?.trim()?.ifBlank { null },
-                fechaEvaluacion = traslado.fechaEvaluacion?.trim()?.ifBlank { null },
+                calificacion = traslado.calificacionEfectiva,
+                comentarioEvaluacion = traslado.comentarioEvaluacionEfectivo,
+                fechaEvaluacion = traslado.fechaEvaluacionEfectiva,
                 promedioCalificacionConductor = rep?.promedio ?: traslado.promedioCalificacionConductor,
                 totalEvaluacionesConductor = rep?.totalEvaluaciones ?: traslado.totalEvaluacionesConductor
             )
@@ -766,13 +782,13 @@ object TrasladoUiRules {
             duracionEstimadaMinutos = viajeLocal?.duracionEstimadaMinutos ?: estimacionLocal?.duracionMinutos,
             montoCalculado = viajeLocal?.montoCalculado?.let { BigDecimal.valueOf(it) } ?: estimacionLocal?.montoCalculado,
             fuenteRuta = viajeLocal?.fuenteRuta ?: estimacionLocal?.fuente?.codigo,
-            estadoPago = viajeLocal?.estadoPago?.trim()?.uppercase()?.ifBlank { null },
+            estadoPago = normalizarEstadoPago(viajeLocal?.estadoPago, viajeLocal?.numeroBoleta),
             numeroBoleta = viajeLocal?.numeroBoleta?.trim()?.ifBlank { null },
             fechaPago = viajeLocal?.fechaPago?.trim()?.ifBlank { null },
             montoPago = viajeLocal?.montoPago?.let { BigDecimal.valueOf(it) },
             metodoPago = viajeLocal?.metodoPago?.trim()?.ifBlank { null },
-            evaluado = viajeLocal?.evaluado == true || viajeLocal?.calificacion != null,
-            calificacion = viajeLocal?.calificacion,
+            evaluado = viajeLocal?.evaluado == true || (viajeLocal?.calificacion != null && viajeLocal.calificacion in 1..5),
+            calificacion = viajeLocal?.calificacion?.takeIf { it in 1..5 },
             comentarioEvaluacion = viajeLocal?.comentarioEvaluacion?.trim()?.ifBlank { null },
             fechaEvaluacion = viajeLocal?.fechaEvaluacion?.trim()?.ifBlank { null },
             promedioCalificacionConductor = repLocal?.promedio ?: viajeLocal?.promedioCalificacionConductor,

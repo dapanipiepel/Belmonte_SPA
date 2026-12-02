@@ -55,6 +55,7 @@ import com.example.proyectobelmonte1.data.remote.dto.PasajeroDto
 import com.example.proyectobelmonte1.data.remote.dto.TipoDocumentoDto
 import com.example.proyectobelmonte1.data.ruta.EstimacionRuta
 import com.example.proyectobelmonte1.navigation.Routes
+import com.example.proyectobelmonte1.view.components.BadgeEstadoPago
 import com.example.proyectobelmonte1.view.components.BandejaAvisosDialog
 import com.example.proyectobelmonte1.view.components.BannerCacheOffline
 import com.example.proyectobelmonte1.view.components.BarraBusquedaYFiltrosTraslados
@@ -133,6 +134,12 @@ fun SolicitanteScreen(
         viajeViewModel.cargarDatos()
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosPasajero()
+    }
+
+    LaunchedEffect(mostrarAvisos) {
+        if (mostrarAvisos) {
+            viajeViewModel.reconciliarTrasladosEnSegundoPlano()
+        }
     }
 
     LaunchedEffect(origen, comunaOrigenTexto, destino, comunaDestinoTexto) {
@@ -752,11 +759,11 @@ fun SolicitanteScreen(
                         duracionEstimadaMinutos = t.duracionEstimadaMinutos,
                         montoCalculado = t.montoVigente,
                         estadoPago = t.estadoPagoNormalizado,
-                        numeroBoleta = t.numeroBoleta,
+                        numeroBoleta = t.numeroBoletaEfectivo,
                         fuenteRuta = t.fuenteRuta,
                         calculandoRuta = viajeViewModel.estaCalculandoRuta(t.id),
                         evaluado = t.estaEvaluado,
-                        calificacion = t.calificacion,
+                        calificacion = t.calificacionEfectiva,
                         cargando = viajeViewModel.cargando,
                         onVerDetalle = { navController.navigate("${Routes.DETALLE_VIAJE}/${t.id}") },
                         onCancelar = { motivo, onSuccess ->
@@ -810,6 +817,13 @@ fun SolicitanteScreen(
                                 estado = v.estado.name,
                                 numeroVuelo = v.numeroVuelo
                             )
+                            val estadoPagoLocalNorm = TrasladoUiRules.normalizarEstadoPago(v.estadoPago, v.numeroBoleta)
+                            if (estadoPagoLocalNorm != null) {
+                                BadgeEstadoPago(
+                                    estadoPago = estadoPagoLocalNorm,
+                                    numeroBoleta = v.numeroBoleta
+                                )
+                            }
                             BloqueRutaResumen(
                                 origen = v.origen,
                                 destino = v.destino,
@@ -821,7 +835,7 @@ fun SolicitanteScreen(
                                 duracionEstimadaMinutos = v.duracionEstimadaMinutos,
                                 montoCalculado = (v.montoPago ?: v.montoCalculado)?.let { BigDecimal.valueOf(it) },
                                 estadoTraslado = v.estado.name,
-                                estadoPago = v.estadoPago,
+                                estadoPago = estadoPagoLocalNorm,
                                 numeroBoleta = v.numeroBoleta,
                                 fuenteRuta = v.fuenteRuta
                             )
@@ -930,8 +944,12 @@ private fun TarjetaSolicitudSolicitante(
 ) {
     var mostrandoCancelacion by rememberSaveable(trasladoId) { mutableStateOf(false) }
     val acciones = remember(estado) { TrasladoUiRules.accionesPara("SOLICITANTE", estado) }
-    val puedeEvaluar = remember(estado, evaluado) {
-        TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", estado, evaluado, modoOffline = false)
+    val yaEvaluado = evaluado || (calificacion != null && calificacion in 1..5)
+    val puedeEvaluar = remember(estado, yaEvaluado) {
+        TrasladoUiRules.puedeEvaluarTraslado("SOLICITANTE", estado, yaEvaluado, modoOffline = false)
+    }
+    val estadoPagoNorm = remember(estadoPago, numeroBoleta) {
+        TrasladoUiRules.normalizarEstadoPago(estadoPago, numeroBoleta)
     }
 
     LaunchedEffect(acciones.puedeCancelar) {
@@ -954,6 +972,13 @@ private fun TarjetaSolicitudSolicitante(
                 numeroVuelo = numeroVuelo
             )
 
+            if (estadoPagoNorm != null) {
+                BadgeEstadoPago(
+                    estadoPago = estadoPagoNorm,
+                    numeroBoleta = numeroBoleta
+                )
+            }
+
             BloqueRutaResumen(
                 origen = origen,
                 destino = destino,
@@ -966,15 +991,19 @@ private fun TarjetaSolicitudSolicitante(
                 duracionEstimadaMinutos = duracionEstimadaMinutos,
                 montoCalculado = montoCalculado,
                 estadoTraslado = estado,
-                estadoPago = estadoPago,
+                estadoPago = estadoPagoNorm,
                 numeroBoleta = numeroBoleta,
                 fuenteRuta = fuenteRuta,
                 calculandoRuta = calculandoRuta
             )
 
-            if (evaluado && calificacion != null) {
+            if (yaEvaluado) {
                 Text(
-                    text = "Servicio calificado: ★ $calificacion / 5",
+                    text = if (calificacion != null && calificacion in 1..5) {
+                        "Servicio calificado: ★ $calificacion / 5"
+                    } else {
+                        "Servicio calificado"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.secondary

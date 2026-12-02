@@ -122,11 +122,27 @@ fun AdministradorScreen(
 
     SolicitarPermisoNotificacionesSiCorresponde()
 
+    var seccionInicialConsumida by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
         viajeViewModel.cargarDatos(incluirFlotaInactiva = true, cargarConductores = true)
         viajeViewModel.cargarComunas()
         viajeViewModel.cargarCatalogosVehiculos()
         resolvedAdminVm.cargarEmpresasActivasParaAsignacion()
+    }
+
+    LaunchedEffect(mostrarAvisos) {
+        if (mostrarAvisos) {
+            viajeViewModel.reconciliarTrasladosEnSegundoPlano()
+        }
+    }
+
+    LaunchedEffect(seccionActiva) {
+        if (seccionInicialConsumida) {
+            viajeViewModel.reconciliarTrasladosEnSegundoPlano()
+        } else {
+            seccionInicialConsumida = true
+        }
     }
 
     LaunchedEffect(viajeViewModel.mensajeEventId) {
@@ -1219,39 +1235,17 @@ private fun TarjetaGestionAdmin(
                 estadoPago = traslado.estadoPagoNormalizado,
                 modoOffline = false
             )
-            val puedeEvaluar = TrasladoUiRules.puedeEvaluarTraslado(
-                rol = "ADMINISTRADOR",
-                estado = traslado.estadoSeguro,
-                evaluado = traslado.estaEvaluado,
-                modoOffline = false
-            )
 
-            if (puedePagar || puedeEvaluar) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            if (puedePagar) {
+                Button(
+                    onClick = onVerDetalle,
+                    enabled = !cargando,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (puedePagar) {
-                        Button(
-                            onClick = onVerDetalle,
-                            enabled = !cargando,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                if (traslado.estadoPagoNormalizado == "RECHAZADO") "Reintentar Webpay"
-                                else "Pagar con Webpay"
-                            )
-                        }
-                    }
-                    if (puedeEvaluar) {
-                        OutlinedButton(
-                            onClick = onVerDetalle,
-                            enabled = !cargando,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Calificar")
-                        }
-                    }
+                    Text(
+                        if (traslado.estadoPagoNormalizado == "RECHAZADO") "Reintentar Webpay"
+                        else "Pagar con Webpay"
+                    )
                 }
             }
 

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.proyectobelmonte1.data.fcm.FcmPayloadParser
 import com.example.proyectobelmonte1.model.AvisoNotificacion
 import java.time.Instant
 import java.time.ZoneId
@@ -128,8 +129,8 @@ fun BandejaAvisosDialog(
 
                                 val fechaTexto = formatearTimestampAviso(aviso.recibidoEnEpochMillis)
                                 val meta = buildList {
-                                    aviso.estado?.takeIf { it.isNotBlank() }?.let { add("Estado: $it") }
-                                    add(fechaTexto)
+                                    FcmPayloadParser.etiquetaEstadoAviso(aviso.estado)?.let { add("Estado: $it") }
+                                    if (fechaTexto.isNotBlank()) add(fechaTexto)
                                     if (!aviso.leido) add("Nuevo")
                                 }.joinToString(" · ")
 

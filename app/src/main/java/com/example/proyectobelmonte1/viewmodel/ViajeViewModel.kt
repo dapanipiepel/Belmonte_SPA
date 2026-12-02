@@ -189,6 +189,11 @@ class ViajeViewModel(
     private var avisosObserverJob: Job? = null
     private var avisosNoLeidosJob: Job? = null
     private var avisosObservadosOwnerId: Long = 0L
+    private var cargarDatosJob: Job? = null
+    private var reconciliacionJob: Job? = null
+    private var cargarDetalleJob: Job? = null
+    private var hidratacionDetalleJob: Job? = null
+    private var limpiezaPendienteJob: Job? = null
 
     var cargando by mutableStateOf(false)
         private set
@@ -232,6 +237,27 @@ class ViajeViewModel(
 
     var mensajeEventId by mutableLongStateOf(0L)
         private set
+
+    init {
+        viewModelScope.launch {
+            sessionManager.sessionState.collect { session ->
+                if (session == null || !session.esActiva) {
+                    if (ownerUserIdActivo != 0L || avisosNotificacion.isNotEmpty() || avisosNoLeidos > 0) {
+                        limpiarEstadoEnMemoria()
+                    }
+                } else {
+                    val cambioUsuario = ownerUserIdActivo != 0L && ownerUserIdActivo != session.idUsuario
+                    asegurarAislamientoUsuario(session.idUsuario, session.rol)
+                    if (cambioUsuario) {
+                        cargarDatosJob?.cancel()
+                        reconciliacionJob?.cancel()
+                        cargarDetalleJob?.cancel()
+                        hidratacionDetalleJob?.cancel()
+                    }
+                }
+            }
+        }
+    }
 
     private fun publicarMensaje(texto: String) {
         mensaje = texto
@@ -308,14 +334,72 @@ class ViajeViewModel(
             enviandoEvaluacion = false
             errorEvaluacion = null
             reputacionConductores = emptyMap()
-            pagosConfirmadosEnSesion = emptyMap()
-            evaluacionesEnSesion = emptyMap()
             rutasCalculadasEnSesion = emptyMap()
             calculandoRutaTrasladoIds = emptySet()
+        }
+        val pagosPersistidos = sessionManager.obtenerPagosConfirmadosSnapshot()
+        if (pagosPersistidos.isNotEmpty()) {
+            pagosConfirmadosEnSesion = pagosPersistidos + pagosConfirmadosEnSesion
+        }
+        val evaluacionesPersistidas = sessionManager.obtenerEvaluacionesConfirmadasSnapshot()
+        if (evaluacionesPersistidas.isNotEmpty()) {
+            evaluacionesEnSesion = evaluacionesPersistidas + evaluacionesEnSesion
         }
         if (ownerId > 0L) {
             ownerUserIdActivo = ownerId
             observarBandejaAvisos(ownerId)
+        }
+    }
+
+    private suspend fun hidratarResumenesConfirmados() {
+        val pagosPersistidos = sessionManager.obtenerPagosConfirmados()
+        if (pagosPersistidos.isNotEmpty()) {
+            pagosConfirmadosEnSesion = pagosPersistidos + pagosConfirmadosEnSesion
+        }
+        val evaluacionesPersistidas = sessionManager.obtenerEvaluacionesConfirmadas()
+        if (evaluacionesPersistidas.isNotEmpty()) {
+            evaluacionesEnSesion = evaluacionesPersistidas + evaluacionesEnSesion
+        }
+    }
+
+    private fun registrarResumenConfirmadoDesdeServidor(traslado: TrasladoResponse) {
+        if (traslado.pagoAprobado) {
+            val pagoServidor = ConfirmarWebpayResponse(
+                pagoId = traslado.pagoIdEfectivo,
+                trasladoId = traslado.id,
+                monto = traslado.montoPagoEfectivo ?: traslado.montoCalculado,
+                metodoPago = traslado.metodoPagoEfectivo ?: "WEBPAY",
+                estadoPago = "APROBADO",
+                numeroBoleta = traslado.numeroBoletaEfectivo,
+                fechaPago = traslado.fechaPagoEfectiva
+            )
+            val previo = pagosConfirmadosEnSesion[traslado.id]
+            if (previo == null || !previo.estaAprobado || (previo.numeroBoleta.isNullOrBlank() && !pagoServidor.numeroBoleta.isNullOrBlank())) {
+                pagosConfirmadosEnSesion = pagosConfirmadosEnSesion + (traslado.id to pagoServidor)
+                viewModelScope.launch {
+                    sessionManager.guardarPagoConfirmado(pagoServidor)
+                }
+            }
+        }
+        if (traslado.estaEvaluado) {
+            val calif = traslado.calificacionEfectiva ?: 0
+            val evalServidor = EvaluacionTrasladoResponse(
+                evaluacionId = traslado.evaluacionIdEfectivo ?: 0L,
+                trasladoId = traslado.id,
+                conductorId = traslado.conductorId,
+                calificacion = calif,
+                comentario = traslado.comentarioEvaluacionEfectivo,
+                fechaCreacion = traslado.fechaEvaluacionEfectiva,
+                promedioCalificacionConductor = traslado.promedioCalificacionConductor,
+                totalEvaluacionesConductor = traslado.totalEvaluacionesConductor
+            )
+            val previa = evaluacionesEnSesion[traslado.id]
+            if (previa == null || (previa.calificacion == 0 && calif in 1..5)) {
+                evaluacionesEnSesion = evaluacionesEnSesion + (traslado.id to evalServidor)
+                viewModelScope.launch {
+                    sessionManager.guardarEvaluacionConfirmada(evalServidor)
+                }
+            }
         }
     }
 
@@ -347,13 +431,23 @@ class ViajeViewModel(
             total = traslado.totalEvaluacionesConductor
         )
         var resultado = traslado
-        val pagoLocal = pagosConfirmadosEnSesion[traslado.id]
-        if (resultado.estadoPagoNormalizado == null && pagoLocal != null) {
-            resultado = TrasladoUiRules.aplicarPagoEnTraslado(resultado, pagoLocal)
+        if (resultado.estadoPagoNormalizado == null) {
+            val pagoLocal = pagosConfirmadosEnSesion[traslado.id]
+                ?: sessionManager.obtenerPagosConfirmadosSnapshot()[traslado.id]
+            if (pagoLocal != null) {
+                resultado = TrasladoUiRules.aplicarPagoEnTraslado(resultado, pagoLocal)
+            }
+        } else if (resultado.pagoAprobado) {
+            registrarResumenConfirmadoDesdeServidor(resultado)
         }
-        val evalLocal = evaluacionesEnSesion[traslado.id]
-        if (!resultado.estaEvaluado && evalLocal != null) {
-            resultado = TrasladoUiRules.aplicarEvaluacionEnTraslado(resultado, evalLocal)
+        if (!resultado.estaEvaluado) {
+            val evalLocal = evaluacionesEnSesion[traslado.id]
+                ?: sessionManager.obtenerEvaluacionesConfirmadasSnapshot()[traslado.id]
+            if (evalLocal != null) {
+                resultado = TrasladoUiRules.aplicarEvaluacionEnTraslado(resultado, evalLocal)
+            }
+        } else {
+            registrarResumenConfirmadoDesdeServidor(resultado)
         }
         val rep = resultado.conductorId?.let { reputacionConductores[it] }
         if (rep != null &&
@@ -455,7 +549,15 @@ class ViajeViewModel(
     fun historialPara(trasladoId: Long): List<HistorialTrasladoDto> =
         if (historialTrasladoId == trasladoId) historial else emptyList()
 
-    fun limpiarEstado() {
+    private fun limpiarEstadoEnMemoria() {
+        cargarDatosJob?.cancel()
+        cargarDatosJob = null
+        reconciliacionJob?.cancel()
+        reconciliacionJob = null
+        cargarDetalleJob?.cancel()
+        cargarDetalleJob = null
+        hidratacionDetalleJob?.cancel()
+        hidratacionDetalleJob = null
         avisosObserverJob?.cancel()
         avisosNoLeidosJob?.cancel()
         avisosObserverJob = null
@@ -506,8 +608,19 @@ class ViajeViewModel(
         calculandoRutaTrasladoIds = emptySet()
         cargando = false
         mensaje = ""
-        viewModelScope.launch {
-            viajeRepository.limpiarCacheLocal()
+    }
+
+    fun limpiarEstado() {
+        val ownerAnterior = ownerUserIdActivo.takeIf { it > 0L }
+            ?: sessionManager.getCurrentSession()?.idUsuario
+            ?: 0L
+        limpiarEstadoEnMemoria()
+        limpiezaPendienteJob = viewModelScope.launch {
+            if (ownerAnterior > 0L) {
+                viajeRepository.limpiarCacheUsuario(ownerAnterior)
+            } else {
+                viajeRepository.limpiarCacheLocal()
+            }
         }
     }
 
@@ -515,35 +628,44 @@ class ViajeViewModel(
         incluirFlotaInactiva: Boolean = false,
         cargarConductores: Boolean = false
     ) {
-        viewModelScope.launch {
+        cargarDatosJob?.cancel()
+        cargarDatosJob = viewModelScope.launch {
+            limpiezaPendienteJob?.join()
             val session = sessionManager.esperarInicializacion()
             if (session == null || !session.esActiva) {
                 return@launch
             }
+            hidratarResumenesConfirmados()
             asegurarAislamientoUsuario(session.idUsuario, session.rol)
             cargando = true
-            cargarDatosInterno(
-                ownerId = session.idUsuario,
-                incluirFlotaInactiva = incluirFlotaInactiva,
-                cargarConductores = cargarConductores
-            )
-            cargando = false
+            try {
+                cargarDatosInterno(
+                    ownerId = session.idUsuario,
+                    incluirFlotaInactiva = incluirFlotaInactiva,
+                    cargarConductores = cargarConductores
+                )
+            } finally {
+                cargando = false
+            }
         }
     }
 
     /**
      * Reconcilia en segundo plano el estado autoritativo de traslados (`GET /api/traslados`,
      * `GET /api/traslados/{id}` y `GET /api/traslados/{id}/historial`) al abrir la app,
-     * volver a primer plano, recuperar conectividad o recibir un mensaje FCM.
+     * volver a primer plano, cambiar de pantalla/pestaña, recuperar conectividad o recibir FCM.
      */
     fun reconciliarTrasladosEnSegundoPlano(
         trasladoPrioritarioId: Long? = null,
         mostrarMensajeSiError: Boolean = false
     ) {
-        viewModelScope.launch {
+        reconciliacionJob?.cancel()
+        reconciliacionJob = viewModelScope.launch {
+            limpiezaPendienteJob?.join()
             val session = sessionManager.esperarInicializacion()
             if (session == null || !session.esActiva) return@launch
             val ownerId = session.idUsuario
+            hidratarResumenesConfirmados()
             asegurarAislamientoUsuario(ownerId, session.rol)
             reconciliandoAvisos = true
             try {
@@ -570,6 +692,7 @@ class ViajeViewModel(
                             if (trasladoPrioritarioId != null && historialTrasladoId == trasladoPrioritarioId && rec.historialPrioritario.isNotEmpty()) {
                                 historial = rec.historialPrioritario
                             }
+                            hidratarDetallesTrasladosFinalizadosSinPago(ownerId, listaEnriquecida)
                         }
                         is Resultado.ErrorRed -> {
                             viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
@@ -602,10 +725,11 @@ class ViajeViewModel(
     fun registrarAvisoDesdeIntentSiCorresponde(parsed: ParsedFcmNotification) {
         val repoNotif = notificacionesRepository ?: return
         viewModelScope.launch {
+            limpiezaPendienteJob?.join()
             val session = sessionManager.esperarInicializacion()
             if (session == null || !session.esActiva) return@launch
             asegurarAislamientoUsuario(session.idUsuario, session.rol)
-            repoNotif.registrarAvisoFcm(session.idUsuario, parsed)
+            repoNotif.registrarAvisoFcmVerificado(session.idUsuario, parsed)
         }
     }
 
@@ -625,6 +749,42 @@ class ViajeViewModel(
             val ownerId = sessionManager.getCurrentSession()?.idUsuario ?: ownerUserIdActivo
             if (ownerId > 0L) {
                 repoNotif.marcarTodosComoLeidos(ownerId)
+            }
+        }
+    }
+
+    private fun hidratarDetallesTrasladosFinalizadosSinPago(
+        ownerId: Long,
+        lista: List<TrasladoResponse>
+    ) {
+        val pendientesHidratar = lista
+            .filter { t ->
+                TrasladoUiRules.normalizarEstado(t.estadoSeguro) == "FINALIZADO" &&
+                    (t.estadoPagoNormalizado == null || !t.estaEvaluado)
+            }
+            .take(10)
+        if (pendientesHidratar.isEmpty()) return
+
+        hidratacionDetalleJob?.cancel()
+        hidratacionDetalleJob = viewModelScope.launch {
+            for (candidato in pendientesHidratar) {
+                if (!esMismaSesionActiva(ownerId)) return@launch
+                when (val detRes = viajeRepository.obtenerTrasladoPorId(candidato.id, ownerId)) {
+                    is Resultado.Exito -> {
+                        if (!esMismaSesionActiva(ownerId)) return@launch
+                        val enriquecido = enriquecerTraslado(detRes.datos)
+                        if (enriquecido.estadoPagoNormalizado != null || enriquecido.estaEvaluado) {
+                            viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerId)
+                            traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
+                            if (trasladoDetalle?.id == enriquecido.id) {
+                                trasladoDetalle = enriquecido
+                            }
+                            viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                        }
+                    }
+                    is Resultado.ErrorRed -> return@launch
+                    else -> Unit
+                }
             }
         }
     }
@@ -657,6 +817,7 @@ class ViajeViewModel(
                         trasladoDetalle = actualizado
                     }
                 }
+                hidratarDetallesTrasladosFinalizadosSinPago(ownerId, listaEnriquecida)
             }
             is Resultado.ErrorRed -> {
                 if (!esMismaSesionActiva(ownerId)) return
@@ -989,11 +1150,14 @@ class ViajeViewModel(
     }
 
     fun cargarDetalle(trasladoId: Long) {
-        viewModelScope.launch {
+        cargarDetalleJob?.cancel()
+        cargarDetalleJob = viewModelScope.launch {
+            limpiezaPendienteJob?.join()
             val session = sessionManager.esperarInicializacion()
             val ownerId = session?.idUsuario ?: 0L
             val esAdmin = session?.rol.equals("ADMINISTRADOR", ignoreCase = true)
             if (session != null) {
+                hidratarResumenesConfirmados()
                 asegurarAislamientoUsuario(ownerId, session.rol)
                 notificacionesRepository?.marcarTrasladoComoLeido(ownerId, trasladoId)
             }
@@ -1027,6 +1191,7 @@ class ViajeViewModel(
                         return@launch
                     }
                     val enriquecido = enriquecerTraslado(res.datos)
+                    viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerId)
                     trasladoDetalle = enriquecido
                     traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, enriquecido)
                     if (ownerId > 0L) {
@@ -1340,10 +1505,18 @@ class ViajeViewModel(
                     vehiculoIdOverride = vehiculoIdOverride,
                     forzar = forzar
                 )
-                val actualizado = TrasladoUiRules.aplicarEstimacionRutaEnTraslado(traslado, estimacion)
-                traslados = traslados.map { if (it.id == traslado.id) actualizado else it }
-                if (trasladoDetalle?.id == traslado.id) {
-                    trasladoDetalle = actualizado
+                if (!esMismaSesionActiva(ownerId)) return@launch
+                traslados = traslados.map { actual ->
+                    if (actual.id == traslado.id) {
+                        enriquecerTraslado(TrasladoUiRules.aplicarEstimacionRutaEnTraslado(actual, estimacion))
+                    } else {
+                        actual
+                    }
+                }
+                trasladoDetalle?.takeIf { it.id == traslado.id }?.let { detalleActual ->
+                    trasladoDetalle = enriquecerTraslado(
+                        TrasladoUiRules.aplicarEstimacionRutaEnTraslado(detalleActual, estimacion)
+                    )
                 }
                 if (ownerId > 0L) {
                     viajeRepository.actualizarEstimacionRutaLocal(traslado.id, estimacion, ownerId)
@@ -2031,12 +2204,19 @@ class ViajeViewModel(
                     pagoWebpayPendiente = null
                     ultimoResultadoWebpay = confirmacion
                     pagosConfirmadosEnSesion = pagosConfirmadosEnSesion + (trasladoId to confirmacion)
+                    sessionManager.guardarPagoConfirmado(confirmacion)
 
                     traslados = traslados.map { t ->
                         if (t.id == trasladoId) TrasladoUiRules.aplicarPagoEnTraslado(t, confirmacion) else t
                     }
                     trasladoDetalle?.takeIf { it.id == trasladoId }?.let { det ->
                         trasladoDetalle = TrasladoUiRules.aplicarPagoEnTraslado(det, confirmacion)
+                    }
+                    val trasladoConPago = trasladoDetalle?.takeIf { it.id == trasladoId }
+                        ?: traslados.find { it.id == trasladoId }
+                    if (trasladoConPago != null) {
+                        viajeRepository.sincronizarResumenPagoYEvaluacionLocal(trasladoConPago, ownerId)
+                        notificacionesRepository?.registrarEstadoConocidoTraslado(ownerId, trasladoConPago)
                     }
                     viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
 
@@ -2052,11 +2232,17 @@ class ViajeViewModel(
                     }
                     publicarMensaje(aviso)
 
-                    // Refrescar estado autoritativo del traslado y su historial
+                    // Refrescar estado autoritativo del traslado, su historial y la bandeja de avisos
                     when (val detRes = viajeRepository.obtenerTrasladoPorId(trasladoId, ownerId)) {
-                        is Resultado.Exito -> aplicarTrasladoActualizado(detRes.datos, ownerId)
+                        is Resultado.Exito -> {
+                            val enriquecido = enriquecerTraslado(detRes.datos)
+                            viajeRepository.sincronizarResumenPagoYEvaluacionLocal(enriquecido, ownerId)
+                            notificacionesRepository?.registrarEstadoConocidoTraslado(ownerId, enriquecido)
+                            aplicarTrasladoActualizado(enriquecido, ownerId)
+                        }
                         else -> Unit
                     }
+                    reconciliarTrasladosEnSegundoPlano(trasladoPrioritarioId = trasladoId)
                 }
                 is Resultado.ErrorRed -> {
                     if (esMismaSesionActiva(ownerId)) {
@@ -2131,24 +2317,50 @@ class ViajeViewModel(
             val session = sessionManager.esperarInicializacion()
             if (session == null || !session.esActiva) return@launch
             val ownerId = session.idUsuario
-            val esAdmin = session.rol.equals("ADMINISTRADOR", ignoreCase = true)
+            val rolNorm = TrasladoUiRules.normalizarRol(session.rol)
+            hidratarResumenesConfirmados()
             asegurarAislamientoUsuario(ownerId, session.rol)
+
+            // Solo el pasajero (SOLICITANTE) puede calificar un traslado; ADMINISTRADOR y CONDUCTOR nunca.
+            if (rolNorm != "SOLICITANTE") {
+                val msg = "Solo el pasajero puede calificar este traslado."
+                errorEvaluacion = msg
+                publicarMensaje(msg)
+                return@launch
+            }
 
             val actual = trasladoDetalle?.takeIf { it.id == trasladoId }
                 ?: traslados.find { it.id == trasladoId }
+            val localPrevio = viajeRepository.obtenerViajeLocalPorId(trasladoId, ownerId)
+            val yaEvaluado = actual?.estaEvaluado == true ||
+                evaluacionesEnSesion.containsKey(trasladoId) ||
+                sessionManager.obtenerEvaluacionesConfirmadas().containsKey(trasladoId) ||
+                localPrevio?.let { it.evaluado || it.calificacion != null } == true
+
+            if (yaEvaluado) {
+                val msg = "Este traslado ya fue calificado. Solo se permite una calificación por traslado."
+                errorEvaluacion = msg
+                publicarMensaje(msg)
+                actual?.let { t ->
+                    if (!t.estaEvaluado) {
+                        val bloqueado = t.copy(evaluado = true)
+                        traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, bloqueado)
+                        if (trasladoDetalle?.id == trasladoId) {
+                            trasladoDetalle = bloqueado
+                        }
+                    }
+                }
+                return@launch
+            }
+
             if (actual != null && !TrasladoUiRules.puedeEvaluarTraslado(
                     rol = session.rol,
                     estado = actual.estadoSeguro,
-                    evaluado = actual.estaEvaluado,
+                    evaluado = false,
                     modoOffline = false
                 )
             ) {
-                val msg = when {
-                    actual.estaEvaluado -> "Este traslado ya fue evaluado previamente."
-                    TrasladoUiRules.normalizarEstado(actual.estadoSeguro) != "FINALIZADO" ->
-                        "Solo puedes evaluar traslados en estado FINALIZADO."
-                    else -> "No tienes permisos para evaluar este traslado."
-                }
+                val msg = "Solo puedes evaluar traslados en estado FINALIZADO."
                 errorEvaluacion = msg
                 publicarMensaje(msg)
                 return@launch
@@ -2169,6 +2381,7 @@ class ViajeViewModel(
                     }
                     val eval = res.datos
                     evaluacionesEnSesion = evaluacionesEnSesion + (trasladoId to eval)
+                    sessionManager.guardarEvaluacionConfirmada(eval)
                     val conductorObjetivo = eval.conductorId ?: actual?.conductorId
                     registrarReputacionConductor(
                         conductorId = conductorObjetivo,
@@ -2216,12 +2429,39 @@ class ViajeViewModel(
                         errorEvaluacion = res.mensaje
                         publicarMensaje(res.mensaje)
                         when (res.codigo) {
-                            409 -> refrescarTrasladoTrasConflicto(
-                                trasladoId = trasladoId,
-                                ownerId = ownerId,
-                                incluirFlotaInactiva = esAdmin,
-                                cargarConductores = esAdmin
-                            )
+                            409 -> {
+                                refrescarTrasladoTrasConflicto(
+                                    trasladoId = trasladoId,
+                                    ownerId = ownerId,
+                                    incluirFlotaInactiva = false,
+                                    cargarConductores = false
+                                )
+                                // Si el traslado sigue FINALIZADO y el backend devolvió 409 (ya evaluado)
+                                // sin enviar `evaluado=true` en el DTO, bloqueamos la re-evaluación local.
+                                val vigente = trasladoDetalle?.takeIf { it.id == trasladoId }
+                                    ?: traslados.find { it.id == trasladoId }
+                                if (vigente != null &&
+                                    TrasladoUiRules.normalizarEstado(vigente.estadoSeguro) == "FINALIZADO" &&
+                                    !vigente.estaEvaluado
+                                ) {
+                                    val marcaEvaluado = EvaluacionTrasladoResponse(
+                                        evaluacionId = 0L,
+                                        trasladoId = trasladoId,
+                                        conductorId = vigente.conductorId,
+                                        calificacion = 0,
+                                        comentario = null
+                                    )
+                                    evaluacionesEnSesion = evaluacionesEnSesion + (trasladoId to marcaEvaluado)
+                                    sessionManager.guardarEvaluacionConfirmada(marcaEvaluado)
+                                    val bloqueado = vigente.copy(evaluado = true)
+                                    viajeRepository.sincronizarResumenPagoYEvaluacionLocal(bloqueado, ownerId)
+                                    traslados = TrasladoUiRules.reconciliarTrasladoEnLista(traslados, bloqueado)
+                                    if (trasladoDetalle?.id == trasladoId) {
+                                        trasladoDetalle = bloqueado
+                                    }
+                                    viajesLocales = viajeRepository.obtenerViajesLocales(ownerId)
+                                }
+                            }
                             404 -> eliminarTrasladoDeEstado(trasladoId, ownerId)
                         }
                     }

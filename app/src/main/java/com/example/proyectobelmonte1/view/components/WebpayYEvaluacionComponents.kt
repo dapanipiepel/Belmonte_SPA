@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +53,7 @@ fun BadgeEstadoPago(
     numeroBoleta: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val norm = estadoPago?.trim()?.uppercase()?.ifBlank { null } ?: return
+    val norm = TrasladoUiRules.normalizarEstadoPago(estadoPago, numeroBoleta) ?: return
     val (fondo, texto, etiqueta) = when (norm) {
         "APROBADO" -> Triple(
             Color(0xFF143527),
@@ -146,7 +147,7 @@ fun TarjetaPagoWebpay(
     calculandoRuta: Boolean = false,
     onRecalcularRuta: (() -> Unit)? = null
 ) {
-    val estadoPagoNorm = estadoPago?.trim()?.uppercase()?.ifBlank { null }
+    val estadoPagoNorm = TrasladoUiRules.normalizarEstadoPago(estadoPago, numeroBoleta)
     val estaAprobado = estadoPagoNorm == "APROBADO"
     val estaRechazado = estadoPagoNorm == "RECHAZADO"
     val estadoTrasladoNorm = TrasladoUiRules.normalizarEstado(estadoTraslado)
@@ -512,19 +513,27 @@ fun TarjetaEvaluacionTraslado(
     modifier: Modifier = Modifier
 ) {
     val esFinalizado = TrasladoUiRules.normalizarEstado(estadoTraslado) == "FINALIZADO"
+    val yaEvaluado = evaluado || (calificacionActual != null && calificacionActual in 1..5)
     val puedeEvaluar = TrasladoUiRules.puedeEvaluarTraslado(
         rol = rolUsuario,
         estado = estadoTraslado,
-        evaluado = evaluado,
+        evaluado = yaEvaluado,
         modoOffline = modoOffline
     )
 
     // Mostrar solo si el traslado ya fue evaluado o si está FINALIZADO
-    if (!esFinalizado && !evaluado) return
+    if (!esFinalizado && !yaEvaluado) return
 
     var estrellasSeleccionadas by rememberSaveable(trasladoId) { mutableIntStateOf(0) }
     var comentarioInput by rememberSaveable(trasladoId) { mutableStateOf("") }
     var errorValidacionLocal by rememberSaveable(trasladoId) { mutableStateOf("") }
+    var envioIniciado by rememberSaveable(trasladoId) { mutableStateOf(false) }
+
+    LaunchedEffect(enviando, errorMensaje, yaEvaluado) {
+        if (!enviando && (!errorMensaje.isNullOrBlank() || yaEvaluado)) {
+            envioIniciado = false
+        }
+    }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -585,7 +594,7 @@ fun TarjetaEvaluacionTraslado(
                 }
             }
 
-            if (evaluado) {
+            if (yaEvaluado) {
                 val nota = calificacionActual ?: 0
                 Surface(
                     color = Color(0xFF143527),
@@ -598,7 +607,7 @@ fun TarjetaEvaluacionTraslado(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (nota > 0) "Traslado evaluado · $nota / 5 estrellas" else "Traslado evaluado",
+                            text = if (nota in 1..5) "Traslado evaluado · $nota / 5 estrellas" else "Traslado evaluado",
                             color = Color(0xFF4ADE80),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
@@ -629,9 +638,20 @@ fun TarjetaEvaluacionTraslado(
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
+                        val notaUnica = if (TrasladoUiRules.normalizarRol(rolUsuario) == "SOLICITANTE") {
+                            "Ya registraste tu calificación. Solo se permite una calificación por traslado."
+                        } else {
+                            "Calificación registrada por el pasajero."
+                        }
+                        Text(
+                            text = notaUnica,
+                            color = Color(0xFFBBF7D0),
+                            style = MaterialTheme.typography.labelSmall
+                        )
                     }
                 }
             } else if (puedeEvaluar) {
+                val bloqueadoEnvio = enviando || envioIniciado
                 Text(
                     text = "Selecciona una puntuación de 1 a 5 estrellas:",
                     style = MaterialTheme.typography.bodyMedium,
@@ -651,7 +671,7 @@ fun TarjetaEvaluacionTraslado(
                                 estrellasSeleccionadas = estrella
                                 if (errorValidacionLocal.isNotBlank()) errorValidacionLocal = ""
                             },
-                            enabled = !enviando,
+                            enabled = !bloqueadoEnvio,
                             modifier = Modifier.semantics { contentDescription = etiqueta }
                         ) {
                             Icon(
@@ -683,7 +703,7 @@ fun TarjetaEvaluacionTraslado(
                     supportingText = {
                         Text("${comentarioInput.length}/${ViajeRepository.MAX_COMENTARIO_EVALUACION_LENGTH}")
                     },
-                    enabled = !enviando,
+                    enabled = !bloqueadoEnvio,
                     maxLines = 4,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -700,26 +720,31 @@ fun TarjetaEvaluacionTraslado(
 
                 Button(
                     onClick = {
+                        if (bloqueadoEnvio) return@Button
                         val err = TrasladoUiRules.validarEvaluacion(estrellasSeleccionadas, comentarioInput)
                         if (err != null) {
                             errorValidacionLocal = err
                         } else {
                             errorValidacionLocal = ""
+                            envioIniciado = true
                             onEnviarEvaluacion(
                                 estrellasSeleccionadas,
                                 comentarioInput.trim().ifBlank { null }
                             )
                         }
                     },
-                    enabled = !enviando && estrellasSeleccionadas in 1..5,
+                    enabled = !bloqueadoEnvio && estrellasSeleccionadas in 1..5,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(if (enviando) "Enviando calificación..." else "Enviar calificación")
+                    Text(if (bloqueadoEnvio) "Enviando calificación..." else "Enviar calificación")
                 }
             } else {
+                val rolNorm = TrasladoUiRules.normalizarRol(rolUsuario)
                 val motivoBloqueo = when {
                     modoOffline -> "Sin conexión: necesitas internet para calificar este traslado."
-                    TrasladoUiRules.normalizarRol(rolUsuario) == "CONDUCTOR" ->
+                    rolNorm == "ADMINISTRADOR" ->
+                        "Solo el pasajero puede calificar este traslado. Aún no registra evaluación."
+                    rolNorm == "CONDUCTOR" ->
                         "Este traslado aún no ha recibido una calificación."
                     else -> "Este traslado no está disponible para calificación."
                 }

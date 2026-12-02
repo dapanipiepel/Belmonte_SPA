@@ -77,6 +77,12 @@ fun ConductorScreen(
         viajeViewModel.cargarComunas()
     }
 
+    LaunchedEffect(mostrarAvisos) {
+        if (mostrarAvisos) {
+            viajeViewModel.reconciliarTrasladosEnSegundoPlano()
+        }
+    }
+
     LaunchedEffect(viajeViewModel.mensajeEventId) {
         if (viajeViewModel.mensajeEventId > 0L && viajeViewModel.mensaje.isNotBlank()) {
             snackbarHostState.showSnackbar(viajeViewModel.mensaje)
